@@ -41,26 +41,28 @@ fn keys_distinguish_same_typed_values_and_updates_are_local() {
     assert_eq!(child.get(&JOB), None);
     assert_eq!(root.get(&USER), Some(&"alice"));
     assert_eq!(root.get(&JOB), Some(&"import"));
-    root.run(|| {
-        child.run(|| {
+    {
+        let _root = root.enter();
+        {
+            let _child = child.enter();
             assert_eq!(Scope::current().get(&USER), Some(&"bob"));
             assert_eq!(Scope::current().get(&JOB), None);
-        });
+        }
         assert_eq!(Scope::current().get(&JOB), Some(&"import"));
-    });
+    }
     assert_eq!(Scope::current().get(&JOB), None);
 }
 
 #[test]
 fn dropping_an_outer_guard_reveals_only_live_bindings() {
-    let base = USER.enter("alice");
+    let base = USER.bind("alice");
     let middle = Scope::new().with(&USER, "bob").enter();
-    let inner = JOB.enter("import");
+    let inner = JOB.bind("import");
     let captured = Scope::current();
     drop(middle);
     assert_eq!(Scope::current().get(&USER), Some(&"alice"));
     assert_eq!(Scope::current().get(&JOB), Some(&"import"));
-    let newest = JOB.enter("export");
+    let newest = JOB.bind("export");
     drop(inner);
     drop(base);
     assert_eq!(Scope::current().get(&JOB), Some(&"export"));
@@ -71,12 +73,25 @@ fn dropping_an_outer_guard_reveals_only_live_bindings() {
     assert_eq!(captured.get(&JOB), Some(&"import"));
 }
 
+#[test]
+fn a_snapshot_keeps_captured_values_after_an_outer_binding_expires() {
+    let user = USER.bind("alice");
+    let snapshot = Scope::current().with(&JOB, "export");
+    let active = snapshot.enter();
+    drop(user);
+    assert_eq!(Scope::current().get(&USER), Some(&"alice"));
+    assert_eq!(Scope::current().get(&JOB), Some(&"export"));
+    drop(active);
+    assert_eq!(Scope::current().get(&USER), None);
+    assert_eq!(Scope::current().get(&JOB), None);
+}
+
 fn poll_once<T>(future: Pin<&mut impl Future<Output = T>>) -> Poll<T> {
     future.poll(&mut Context::from_waker(Waker::noop()))
 }
 
 fn job(id: &'static str) -> impl Future<Output = ()> {
-    let _guard = JOB.enter(id);
+    let _guard = JOB.bind(id);
     let mut first = true;
     poll_fn(move |cx| {
         assert_eq!(Scope::current().get(&JOB), Some(&id));
@@ -95,7 +110,7 @@ fn job(id: &'static str) -> impl Future<Output = ()> {
 fn interleaved_tasks_keep_their_snapshot_when_moving_between_threads() {
     let mut a = Box::pin(job("a"));
     let mut b = pin!(job("b"));
-    let _guard = JOB.enter("outer");
+    let _guard = JOB.bind("outer");
     assert!(poll_once(a.as_mut()).is_pending());
     assert!(poll_once(b.as_mut()).is_pending());
     std::thread::spawn(move || {
@@ -119,7 +134,7 @@ fn cancellation_drops_the_future_in_its_snapshot_before_or_after_polling() {
         }
     }
 
-    let _guard = JOB.enter("caller");
+    let _guard = JOB.bind("caller");
     for started in [false, true] {
         let mut seen = None;
         let record = Record(&mut seen);
@@ -139,8 +154,30 @@ fn cancellation_drops_the_future_in_its_snapshot_before_or_after_polling() {
 }
 
 #[test]
+fn cancelling_a_repolled_future_preserves_its_mutable_self_borrow() {
+    struct Borrow<'a>(&'a mut usize);
+
+    impl Drop for Borrow<'_> {
+        fn drop(&mut self) {
+            *self.0 += 1;
+            assert_eq!(Scope::current().get(&JOB), Some(&"task"));
+        }
+    }
+
+    let task = async {
+        let mut value = 0;
+        let borrow = Borrow(&mut value);
+        pending::<()>().await;
+        drop(borrow);
+    };
+    let mut task = pin!(task.with_scope(Scope::new().with(&JOB, "task")));
+    assert!(poll_once(task.as_mut()).is_pending());
+    assert!(poll_once(task.as_mut()).is_pending());
+}
+
+#[test]
 fn panicking_poll_restores_the_caller() {
-    let _guard = JOB.enter("caller");
+    let _guard = JOB.bind("caller");
     let result = catch_unwind(AssertUnwindSafe(|| {
         let task = async {
             assert_eq!(Scope::current().get(&JOB), Some(&"task"));
@@ -194,7 +231,7 @@ fn completing_or_cancelling_drops_the_pinned_future_in_place() {
         }
     }
 
-    let _guard = JOB.enter("caller");
+    let _guard = JOB.bind("caller");
     for complete in [false, true] {
         let seen = Cell::new(None);
         let probe = Probe {
@@ -218,11 +255,11 @@ fn completing_or_cancelling_drops_the_pinned_future_in_place() {
 #[test]
 fn a_closure_captures_at_binding_time_and_restores_the_worker() {
     let callback = {
-        let _guard = JOB.enter("submitted");
+        let _guard = JOB.bind("submitted");
         (|| Scope::current().get(&JOB).copied()).in_scope()
     };
     std::thread::spawn(move || {
-        let _guard = JOB.enter("worker");
+        let _guard = JOB.bind("worker");
         assert_eq!(callback(), Some("submitted"));
         assert_eq!(Scope::current().get(&JOB), Some(&"worker"));
     })
@@ -233,12 +270,20 @@ fn a_closure_captures_at_binding_time_and_restores_the_worker() {
 #[cfg(feature = "stream")]
 #[test]
 fn streams_use_the_bound_snapshot_for_each_poll_and_drop() {
-    struct Events<'a>(&'a Cell<Option<&'static str>>);
+    struct Events<'a> {
+        seen: &'a Cell<Option<&'static str>>,
+        address: Cell<Option<usize>>,
+        _pin: PhantomPinned,
+    }
 
     impl Stream for Events<'_> {
         type Item = &'static str;
 
         fn poll_next(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+            let address = std::ptr::from_ref(&*self).addr();
+            if let Some(previous) = self.address.replace(Some(address)) {
+                assert_eq!(address, previous);
+            }
             Poll::Ready(Scope::current().get(&JOB).copied())
         }
 
@@ -250,13 +295,19 @@ fn streams_use_the_bound_snapshot_for_each_poll_and_drop() {
 
     impl Drop for Events<'_> {
         fn drop(&mut self) {
-            self.0.set(Scope::current().get(&JOB).copied());
+            assert_eq!(self.address.get(), Some(std::ptr::from_ref(self).addr()));
+            self.seen.set(Scope::current().get(&JOB).copied());
         }
     }
 
     let seen = Cell::new(None);
-    let _guard = JOB.enter("caller");
-    let mut stream = Box::pin(Events(&seen).with_scope(Scope::new().with(&JOB, "stream")));
+    let _guard = JOB.bind("caller");
+    let events = Events {
+        seen: &seen,
+        address: Cell::new(None),
+        _pin: PhantomPinned,
+    };
+    let mut stream = Box::pin(events.with_scope(Scope::new().with(&JOB, "stream")));
     assert_eq!(stream.size_hint(), (1, None));
     for _ in 0..2 {
         let item = stream

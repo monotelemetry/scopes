@@ -29,11 +29,11 @@ stream = ["dep:futures-core"]
 
 [dependencies]
 futures-core = { version = "0.3.34", default-features = false, optional = true }
-pin-project-lite = "0.2.19"
 
 [lints.rust]
 unknown_lints = "deny"
-unsafe_code = "forbid"
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
 unused_must_use = "deny"
 
 [lints.clippy]

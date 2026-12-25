@@ -12,8 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#![forbid(unsafe_code)]
-
 use std::any::Any;
 use std::cell::RefCell;
 use std::future::Future;
@@ -50,7 +48,7 @@ impl<T> Default for Key<T> {
 }
 
 impl<T: Send + Sync + 'static> Key<T> {
-    pub fn enter(&'static self, value: T) -> ScopeGuard {
+    pub fn bind(&'static self, value: T) -> ScopeGuard {
         let entry = Entry {
             id: &self.id,
             value: Arc::new(value),
@@ -196,11 +194,6 @@ impl Scope {
     pub fn enter(&self) -> ScopeGuard {
         push(self.clone(), None)
     }
-
-    pub fn run<R>(&self, f: impl FnOnce() -> R) -> R {
-        let _guard = self.enter();
-        f()
-    }
 }
 
 pub trait InScope<K: ?Sized = ()>: Sized {
@@ -238,24 +231,17 @@ where
 
     fn with_scope(self, scope: impl Into<Scope>) -> Self::Scoped {
         let scope = scope.into();
-        Box::new(move || scope.run(self))
+        Box::new(move || {
+            let _guard = scope.enter();
+            self()
+        })
     }
 }
 
-pin_project_lite::pin_project! {
-    #[must_use]
-    pub struct Scoped<T> {
-        scope: Scope,
-        #[pin]
-        inner: Option<T>,
-    }
-
-    impl<T> PinnedDrop for Scoped<T> {
-        fn drop(this: Pin<&mut Self>) {
-            let mut this = this.project();
-            this.scope.run(|| this.inner.set(None));
-        }
-    }
+#[must_use]
+pub struct Scoped<T> {
+    scope: Scope,
+    inner: Option<T>,
 }
 
 impl<T> Scoped<T> {
@@ -269,20 +255,41 @@ impl<T> Scoped<T> {
     pub fn scope(&self) -> &Scope {
         &self.scope
     }
+
+    fn project(self: Pin<&mut Self>) -> (&Scope, Pin<&mut Option<T>>) {
+        // SAFETY: Scoped<T> is Unpin only when T is. Poll and Drop only replace inner in place.
+        #[expect(unsafe_code, reason = "structural pin projection of Scoped::inner")]
+        unsafe {
+            let this = self.get_unchecked_mut();
+            (&this.scope, Pin::new_unchecked(&mut this.inner))
+        }
+    }
+}
+
+impl<T> Drop for Scoped<T> {
+    fn drop(&mut self) {
+        // Match the discriminant without borrowing a suspended future that may hold self-borrows.
+        let Some(_) = self.inner else { return };
+        let _guard = self.scope.enter();
+        self.inner = None;
+    }
 }
 
 impl<F: Future> Future for Scoped<F> {
     type Output = F::Output;
 
     fn poll(self: Pin<&mut Self>, cx: &mut task::Context<'_>) -> Poll<F::Output> {
-        let mut this = self.project();
-        this.scope.run(|| {
-            let result = this.inner.as_mut().as_pin_mut().unwrap().poll(cx);
-            if result.is_ready() {
-                this.inner.set(None);
-            }
-            result
-        })
+        let (scope, mut inner) = self.project();
+        let _guard = scope.enter();
+        let result = inner
+            .as_mut()
+            .as_pin_mut()
+            .expect("scoped future polled after completion")
+            .poll(cx);
+        if result.is_ready() {
+            inner.set(None);
+        }
+        result
     }
 }
 
@@ -291,12 +298,13 @@ impl<S: Stream> Stream for Scoped<S> {
     type Item = S::Item;
 
     fn poll_next(self: Pin<&mut Self>, cx: &mut task::Context<'_>) -> Poll<Option<Self::Item>> {
-        let this = self.project();
-        this.scope
-            .run(|| this.inner.as_pin_mut().unwrap().poll_next(cx))
+        let (scope, inner) = self.project();
+        let _guard = scope.enter();
+        inner.as_pin_mut().unwrap().poll_next(cx)
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
-        self.scope.run(|| self.inner.as_ref().unwrap().size_hint())
+        let _guard = self.scope.enter();
+        self.inner.as_ref().unwrap().size_hint()
     }
 }
