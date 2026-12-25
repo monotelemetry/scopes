@@ -341,6 +341,9 @@ where
     }
 }
 
+// Keep Scoped free of inherent &self methods. Pin auto-deref would borrow the whole wrapper,
+// retagging a suspended Freeze coroutine in inner as SharedReadOnly (Stacked Borrows) or
+// Frozen (Tree Borrows) and invalidating mutable self-borrows held across suspension.
 /// A future or stream that enters its captured scope for each poll and stream size hint.
 ///
 /// The caller's scope is restored between polls, including when a poll unwinds. A completed
@@ -375,13 +378,10 @@ impl<T> Scoped<T> {
         }
     }
 
-    /// Returns the captured snapshot without entering it.
-    pub fn scope(&self) -> &Scope {
-        &self.scope
-    }
-
     fn project(self: Pin<&mut Self>) -> (&Scope, Pin<&mut Option<T>>) {
-        // SAFETY: Scoped<T> is Unpin only when T is. Poll and Drop only replace inner in place.
+        // SAFETY: Scoped is not repr(packed) and relies solely on compiler-generated Unpin,
+        // so Scoped<T>: Unpin iff T: Unpin. Poll and Drop replace inner only in place.
+        // The shared borrow covers only scope, disjoint from the structurally pinned inner.
         #[expect(unsafe_code, reason = "structural pin projection of Scoped::inner")]
         unsafe {
             let this = self.get_unchecked_mut();
@@ -392,9 +392,11 @@ impl<T> Scoped<T> {
 
 impl<T> Drop for Scoped<T> {
     fn drop(&mut self) {
-        // Match the discriminant without borrowing a suspended future that may hold self-borrows.
+        // Match the discriminant in place. is_some() would create an &Option<T> and retag
+        // the suspended Freeze coroutine, invalidating its mutable self-borrows.
         let Some(_) = self.inner else { return };
         let _guard = self.scope.enter();
+        // Assignment drops the pinned value in place before writing None.
         self.inner = None;
     }
 }

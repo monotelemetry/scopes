@@ -19,7 +19,7 @@ cargo x check        # Check scopes without default features and workspace targe
 cargo x test         # Run no-default-features and all-features tests across the workspace
 cargo x lint         # Run nightly rustfmt, clippy, taplo, typos, hawkeye, and docsrs rustdoc checks
 cargo x lint --fix   # Automatically apply rustfmt, clippy, taplo, and hawkeye fixes
-cargo x miri         # Run Miri memory-safety checks on unit and integration tests
+cargo x miri         # Run Miri memory-safety checks under Stacked Borrows and Tree Borrows
 ```
 
 `cargo x lint` and `cargo x miri` require a `nightly` toolchain (`rustfmt`, `clippy`, `miri`, `rust-src`). CI also verifies the workspace MSRV (`rust-version` in `Cargo.toml`) and `stable` across Linux, macOS, and Windows.

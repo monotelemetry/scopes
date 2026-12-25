@@ -180,6 +180,7 @@ fn cancelling_a_repolled_future_preserves_its_mutable_self_borrow() {
     impl Drop for Borrow<'_> {
         fn drop(&mut self) {
             *self.0 += 1;
+            assert_eq!(*self.0, 2);
             assert_eq!(Scope::current().get(&JOB), Some(&"task"));
         }
     }
@@ -187,6 +188,8 @@ fn cancelling_a_repolled_future_preserves_its_mutable_self_borrow() {
     let task = async {
         let mut value = 0;
         let borrow = Borrow(&mut value);
+        // Transition from Reserved to Active under Tree Borrows before suspension.
+        *borrow.0 += 1;
         pending::<()>().await;
         drop(borrow);
     };

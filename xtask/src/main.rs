@@ -68,8 +68,9 @@ fn main() {
             }
         }
         Some("lint") if args.is_empty() || args == ["--fix"] => lint(!args.is_empty()),
-        Some("miri") => run(Command::new("cargo")
-            .args([
+        Some("miri") => {
+            let mut miri = Command::new("cargo");
+            miri.args([
                 "+nightly",
                 "miri",
                 "test",
@@ -78,7 +79,15 @@ fn main() {
                 "--all-features",
                 "--locked",
             ])
-            .args(args)),
+            .args(args);
+            if env::var_os("MIRIFLAGS").is_some() {
+                run(&mut miri);
+            } else {
+                let flags = "-Zmiri-strict-provenance -Zmiri-symbolic-alignment-check";
+                run(miri.env("MIRIFLAGS", flags));
+                run(miri.env("MIRIFLAGS", format!("-Zmiri-tree-borrows {flags}")));
+            }
+        }
         _ => {
             eprintln!("{USAGE}");
             process::exit(2);
