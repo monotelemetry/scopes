@@ -300,18 +300,18 @@ pub trait ScopedExt<K: ?Sized = ()>: Sized {
     type Scoped;
 
     /// Binds this work to the supplied snapshot without running it.
-    fn with_scope(self, scope: impl Into<Scope>) -> Self::Scoped;
+    fn in_scope(self, scope: impl Into<Scope>) -> Self::Scoped;
 
     /// Captures the current thread's scope now and binds this work to it.
     fn in_current_scope(self) -> Self::Scoped {
-        self.with_scope(Scope::current())
+        self.in_scope(Scope::current())
     }
 }
 
 impl<F: Future> ScopedExt for F {
     type Scoped = Scoped<F>;
 
-    fn with_scope(self, scope: impl Into<Scope>) -> Self::Scoped {
+    fn in_scope(self, scope: impl Into<Scope>) -> Self::Scoped {
         Scoped::new(scope.into(), self)
     }
 }
@@ -321,7 +321,7 @@ impl<F: Future> ScopedExt for F {
 impl<S: Stream> ScopedExt<dyn Stream<Item = S::Item>> for S {
     type Scoped = Scoped<S>;
 
-    fn with_scope(self, scope: impl Into<Scope>) -> Self::Scoped {
+    fn in_scope(self, scope: impl Into<Scope>) -> Self::Scoped {
         Scoped::new(scope.into(), self)
     }
 }
@@ -332,7 +332,7 @@ where
 {
     type Scoped = Box<dyn FnOnce() -> R + Send + 'a>;
 
-    fn with_scope(self, scope: impl Into<Scope>) -> Self::Scoped {
+    fn in_scope(self, scope: impl Into<Scope>) -> Self::Scoped {
         let scope = scope.into();
         Box::new(move || {
             let _guard = scope.enter();

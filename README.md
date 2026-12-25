@@ -32,7 +32,7 @@ fn main() {
     assert_eq!(ATTEMPT.get(), None);
 
     let isolated = Scope::new().with(&ATTEMPT, 2);
-    let callback = (|| (USER.get(), ATTEMPT.get())).with_scope(isolated);
+    let callback = (|| (USER.get(), ATTEMPT.get())).in_scope(isolated);
     assert_eq!(callback(), (None, Some(2)));
 }
 ```
@@ -42,7 +42,7 @@ fn main() {
 - **Static keys**: Declare each key as a `static` item (`static USER: Key<User> = Key::new();`). Distinct `static` keys of the same value type have distinct identities.
 - **Synchronous overlays vs. full snapshots**: `KEY.bind(value)` overlays one binding onto [`Scope::current()`] until the returned `ScopeGuard` is dropped, including out-of-order guard drops. `scope.enter()` activates that complete [`Scope`] snapshot on the current thread, hiding outer bindings absent from `scope`. Drop guards before any `.await`.
 - **Reading values**: Call `KEY.get()` when `T: Clone`, or inspect a captured snapshot directly with `scope.get(&KEY)` without cloning `T`.
-- **Futures, streams, and closures**: Import [`ScopedExt`] and call `work.in_current_scope()` before spawning to capture `Scope::current()`, or `work.with_scope(scope)` to bind an explicit snapshot. `Scoped<T>` enters its bound snapshot on each poll (and `Stream::size_hint`) and while dropping the inner future or stream on completion or cancellation, restoring the worker thread's previous scope afterward.
+- **Futures, streams, and closures**: Import [`ScopedExt`] and call `work.in_current_scope()` before spawning to capture `Scope::current()`, or `work.in_scope(scope)` to bind an explicit snapshot. `Scoped<T>` enters its bound snapshot on each poll (and `Stream::size_hint`) and while dropping the inner future or stream on completion or cancellation, restoring the worker thread's previous scope afterward.
 
 ## Development
 

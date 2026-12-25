@@ -163,7 +163,7 @@ fn cancellation_drops_the_future_in_its_snapshot_before_or_after_polling() {
                 pending::<()>().await;
                 drop(record);
             }
-            .with_scope(Scope::new().with(&JOB, "task"));
+            .in_scope(Scope::new().with(&JOB, "task"));
             if started {
                 assert!(poll_once(pin!(task)).is_pending());
             }
@@ -193,7 +193,7 @@ fn cancelling_a_repolled_future_preserves_its_mutable_self_borrow() {
         pending::<()>().await;
         drop(borrow);
     };
-    let mut task = pin!(task.with_scope(Scope::new().with(&JOB, "task")));
+    let mut task = pin!(task.in_scope(Scope::new().with(&JOB, "task")));
     assert!(poll_once(task.as_mut()).is_pending());
     assert!(poll_once(task.as_mut()).is_pending());
 }
@@ -206,7 +206,7 @@ fn panicking_poll_restores_the_caller() {
             assert_eq!(Scope::current().get(&JOB), Some(&"task"));
             panic!("poll");
         }
-        .with_scope(Scope::new().with(&JOB, "task"));
+        .in_scope(Scope::new().with(&JOB, "task"));
         let _ = poll_once(pin!(task));
     }));
     assert!(result.is_err());
@@ -263,7 +263,7 @@ fn completing_or_cancelling_drops_the_pinned_future_in_place() {
             seen: &seen,
             pin: PhantomPinned,
         };
-        let mut task = Box::pin(probe.with_scope(Scope::new().with(&JOB, "task")));
+        let mut task = Box::pin(probe.in_scope(Scope::new().with(&JOB, "task")));
         assert!(poll_once(task.as_mut()).is_pending());
         assert_eq!(seen.get(), None);
         if complete {
@@ -332,7 +332,7 @@ fn streams_use_the_bound_snapshot_for_each_poll_and_drop() {
         address: Cell::new(None),
         pin: PhantomPinned,
     };
-    let mut stream = Box::pin(events.with_scope(Scope::new().with(&JOB, "stream")));
+    let mut stream = Box::pin(events.in_scope(Scope::new().with(&JOB, "stream")));
     assert_eq!(stream.size_hint(), (1, None));
     for _ in 0..2 {
         let item = stream
