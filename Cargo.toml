@@ -17,7 +17,7 @@ description = "Typed scoped values for synchronous and asynchronous Rust."
 edition = "2024"
 license = "Apache-2.0"
 name = "scopes"
-repository = "https://github.com/fast/scopes"
+repository = "https://github.com/monotelemetry/scopes"
 rust-version = "1.91.0"
 version = "0.1.0"
 
