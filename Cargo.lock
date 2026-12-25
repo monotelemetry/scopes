@@ -14,3 +14,15 @@ version = "0.1.0"
 dependencies = [
  "futures-core",
 ]
+
+[[package]]
+name = "tests-integration"
+version = "0.0.0"
+dependencies = [
+ "futures-core",
+ "scopes",
+]
+
+[[package]]
+name = "x"
+version = "0.0.0"

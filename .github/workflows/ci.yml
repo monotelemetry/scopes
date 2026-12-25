@@ -1,4 +1,4 @@
-# Copyright 2026 tison <wander4096@gmail.com>
+# Copyright 2026 MonoTelemetry Developers
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -20,34 +20,53 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.number || github.run_id }}
+  cancel-in-progress: true
+
 env:
+  CARGO_INCREMENTAL: "0"
   CARGO_TERM_COLOR: always
 
 jobs:
   check:
+    name: Check
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: rustup toolchain install nightly --profile minimal --component rustfmt,clippy --no-self-update
-      - run: cargo +nightly fmt --all --check
-      - run: cargo +nightly clippy --locked --all-targets --all-features -- -D warnings
-      - run: cargo package --locked
+      - run: rustup toolchain install nightly --profile minimal --component rustfmt,clippy --allow-downgrade --no-self-update
+      - name: Install tools
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/cargo-bins/cargo-binstall/main/install-from-binstall-release.sh | bash
+          cargo binstall --no-confirm --locked typos-cli hawkeye
+          cargo binstall --no-confirm --locked \
+            --pkg-url "{ repo }/releases/download/{ version }/taplo-{ target-family }-{ target-arch }.gz" \
+            --pkg-fmt gz \
+            taplo-cli
+      - run: cargo update --workspace --locked
+      - run: cargo x check
+      - run: cargo x lint
+      - run: cargo package --locked --package scopes
 
   test:
+    name: Run tests
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, macos-15, windows-2022]
         rust: ["1.91.0", stable]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    timeout-minutes: 30
     env:
       RUSTUP_TOOLCHAIN: ${{ matrix.rust }}
     steps:
@@ -55,15 +74,26 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install ${{ matrix.rust }} --profile minimal --no-self-update
-      - run: cargo test --locked
-      - run: cargo test --locked --all-features
+      - run: cargo x test
 
   miri:
+    name: Run Miri
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: rustup toolchain install nightly --profile minimal --component miri,rust-src --allow-downgrade --no-self-update
-      - run: cargo +nightly miri test --locked --all-features
+      - run: cargo x miri
+
+  required:
+    name: Required
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    if: ${{ always() }}
+    needs: [check, test, miri]
+    steps:
+      - run: jq -e 'all(.[]; .result == "success")' <<< "$JOBS"
+        env:
+          JOBS: ${{ toJSON(needs) }}

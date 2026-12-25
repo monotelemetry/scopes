@@ -12,8 +12,35 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#![cfg_attr(docsrs, feature(doc_cfg))]
+#![deny(missing_docs)]
+
+//! Typed bindings for synchronous and asynchronous work.
+//!
+//! Declare a static [`Key`] for each value. A binding lasts for the lifetime of its [`ScopeGuard`]
+//! on the current thread. Use [`ScopedExt`] to capture a [`Scope`] for work that may run later or
+//! on another thread. Enable the `stream` feature for stream support.
+//!
+//! ```
+//! use scopes::Key;
+//! use scopes::ScopedExt;
+//!
+//! static REQUEST_ID: Key<String> = Key::new();
+//!
+//! let log_request = {
+//!     let _request = REQUEST_ID.bind("req-42".into());
+//!     (|| format!("handled {}", REQUEST_ID.get().unwrap())).in_current_scope()
+//! };
+//! assert_eq!(REQUEST_ID.get(), None);
+//! assert_eq!(
+//!     std::thread::spawn(log_request).join().unwrap(),
+//!     "handled req-42"
+//! );
+//! ```
+
 use std::any::Any;
 use std::cell::RefCell;
+use std::fmt;
 use std::future::Future;
 use std::iter;
 use std::marker::PhantomData;
@@ -21,33 +48,53 @@ use std::pin::Pin;
 use std::ptr;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::AtomicU8;
 use std::task;
 use std::task::Poll;
 
 #[cfg(feature = "stream")]
 use futures_core::Stream;
 
+/// A typed binding identifier distinguished by its address, even among keys of the same type.
+///
+/// Declare each key as a `static`. A `const` creates a temporary at each use and cannot supply
+/// the stable address required by a binding.
+///
+/// ```compile_fail,E0716
+/// use scopes::Key;
+///
+/// const USER: Key<&str> = Key::new();
+/// let _g = USER.bind("alice");
+/// ```
 pub struct Key<T> {
-    id: u8,
+    // Interior mutability prevents promotion of a const key to a shared static address.
+    id: AtomicU8,
     marker: PhantomData<fn() -> T>,
 }
 
 impl<T> Key<T> {
+    /// Creates a key for a static declaration.
+    #[expect(clippy::new_without_default, reason = "keys require a static identity")]
     pub const fn new() -> Self {
         Self {
-            id: 0,
+            id: AtomicU8::new(0),
             marker: PhantomData,
         }
     }
 }
 
-impl<T> Default for Key<T> {
-    fn default() -> Self {
-        Self::new()
+impl<T> fmt::Debug for Key<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Key")
+            .field("addr", &ptr::from_ref(&self.id))
+            .finish()
     }
 }
 
 impl<T: Send + Sync + 'static> Key<T> {
+    /// Shadows this key on the current thread until the returned guard is dropped.
+    ///
+    /// Other bindings remain visible. Drop the guard before awaiting.
     pub fn bind(&'static self, value: T) -> ScopeGuard {
         let entry = Entry {
             id: &self.id,
@@ -56,17 +103,39 @@ impl<T: Send + Sync + 'static> Key<T> {
         let scope = Scope::current().insert(entry.clone());
         push(scope, Some(entry))
     }
+
+    /// Clones the current thread's binding for this key, or returns `None` if it is absent.
+    ///
+    /// Use [`Scope::get`] to borrow the value from a snapshot instead.
+    #[inline]
+    pub fn get(&'static self) -> Option<T>
+    where
+        T: Clone,
+    {
+        Scope::current().get(self).cloned()
+    }
 }
 
 #[derive(Clone)]
 struct Entry {
-    id: &'static u8,
+    id: &'static AtomicU8,
     value: Arc<dyn Any + Send + Sync>,
 }
 
+/// An immutable snapshot of bindings that can be shared across threads.
+///
+/// Cloning a snapshot shares its values. Later changes to the current scope do not affect it.
 #[derive(Clone, Default)]
 #[must_use = "Enter the returned scope or bind it to work."]
 pub struct Scope(Option<Arc<[Entry]>>);
+
+impl fmt::Debug for Scope {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Scope")
+            .field("len", &self.0.as_ref().map_or(0, |e| e.len()))
+            .finish()
+    }
+}
 
 struct Frame {
     id: usize,
@@ -93,10 +162,25 @@ fn push(scope: Scope, binding: Option<Entry>) -> ScopeGuard {
     }
 }
 
+/// A thread-local guard that removes its binding or entered scope when dropped.
+///
+/// Guards may be dropped out of order. Later [`Key::bind`] bindings remain in effect over the
+/// surviving scope. A later [`Scope::enter`] keeps its entire snapshot intact.
+///
+/// Keep the guard on its original thread and drop it before awaiting so unrelated work cannot
+/// observe the synchronous scope.
 #[must_use = "Keep the guard alive for the synchronous scope. Drop it before awaiting."]
 pub struct ScopeGuard {
     id: Option<usize>,
     thread: PhantomData<Rc<()>>,
+}
+
+impl fmt::Debug for ScopeGuard {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ScopeGuard")
+            .field("active", &self.id.is_some())
+            .finish()
+    }
 }
 
 impl Drop for ScopeGuard {
@@ -128,10 +212,14 @@ impl AsRef<Scope> for Scope {
 }
 
 impl Scope {
+    /// Creates an empty snapshot.
     pub const fn new() -> Self {
         Self(None)
     }
 
+    /// Captures the current thread's scope, or an empty snapshot if none is active.
+    /// During thread teardown, returns an empty snapshot if thread-local storage has already been
+    /// destroyed.
     #[inline]
     pub fn current() -> Self {
         CURRENT
@@ -141,6 +229,7 @@ impl Scope {
             .unwrap_or_default()
     }
 
+    /// Borrows the value bound to `key` in this snapshot, or returns `None` if absent.
     #[inline]
     pub fn get<T: Send + Sync + 'static>(&self, key: &'static Key<T>) -> Option<&T> {
         self.0
@@ -151,6 +240,7 @@ impl Scope {
             .downcast_ref()
     }
 
+    /// Returns a snapshot with `value` bound to `key`, replacing any previous binding for it.
     pub fn with<T: Send + Sync + 'static>(&self, key: &'static Key<T>, value: T) -> Self {
         self.insert(Entry {
             id: &key.id,
@@ -173,6 +263,7 @@ impl Scope {
         Self(Some(next))
     }
 
+    /// Returns a snapshot omitting `key`, preserving all other bindings.
     pub fn without<T>(&self, key: &'static Key<T>) -> Self {
         let Some(entries) = &self.0 else {
             return self.clone();
@@ -191,22 +282,33 @@ impl Scope {
         Self(Some(next))
     }
 
+    /// Makes this snapshot current on this thread until the returned guard is dropped.
+    ///
+    /// Keys absent from this snapshot are hidden even if bound in the enclosing scope.
     pub fn enter(&self) -> ScopeGuard {
         push(self.clone(), None)
     }
 }
 
-pub trait InScope<K: ?Sized = ()>: Sized {
+/// Extension methods for binding futures, streams and sendable zero-argument closures to a scope.
+///
+/// Futures and streams produce a [`Scoped`] wrapper. Closures produce a boxed [`FnOnce`] that
+/// enters the snapshot for the call and restores the caller's scope on return or unwind.
+/// Dropping an uncalled closure does not enter the snapshot.
+pub trait ScopedExt<K: ?Sized = ()>: Sized {
+    /// The work with its captured scope.
     type Scoped;
 
+    /// Binds this work to the supplied snapshot without running it.
     fn with_scope(self, scope: impl Into<Scope>) -> Self::Scoped;
 
-    fn in_scope(self) -> Self::Scoped {
+    /// Captures the current thread's scope now and binds this work to it.
+    fn in_current_scope(self) -> Self::Scoped {
         self.with_scope(Scope::current())
     }
 }
 
-impl<F: Future> InScope for F {
+impl<F: Future> ScopedExt for F {
     type Scoped = Scoped<F>;
 
     fn with_scope(self, scope: impl Into<Scope>) -> Self::Scoped {
@@ -215,7 +317,8 @@ impl<F: Future> InScope for F {
 }
 
 #[cfg(feature = "stream")]
-impl<S: Stream> InScope<dyn Stream<Item = S::Item>> for S {
+#[cfg_attr(docsrs, doc(cfg(feature = "stream")))]
+impl<S: Stream> ScopedExt<dyn Stream<Item = S::Item>> for S {
     type Scoped = Scoped<S>;
 
     fn with_scope(self, scope: impl Into<Scope>) -> Self::Scoped {
@@ -223,7 +326,7 @@ impl<S: Stream> InScope<dyn Stream<Item = S::Item>> for S {
     }
 }
 
-impl<'a, F, R> InScope<dyn FnOnce() -> R + Send + 'a> for F
+impl<'a, F, R> ScopedExt<dyn FnOnce() -> R + Send + 'a> for F
 where
     F: FnOnce() -> R + Send + 'a,
 {
@@ -238,10 +341,30 @@ where
     }
 }
 
-#[must_use]
+/// A future or stream that enters its captured scope for each poll and stream size hint.
+///
+/// The caller's scope is restored between polls, including when a poll unwinds. A completed
+/// future is dropped in its scope before its output is returned. A stream remains wrapped
+/// after it yields `None`.
+///
+/// # Cancellation
+///
+/// Dropping the wrapper drops any remaining work in its captured scope, even before its first poll.
+/// During thread teardown, the captured scope cannot be entered if thread-local storage has already
+/// been destroyed.
+#[must_use = "Scoped work does nothing unless polled or run."]
 pub struct Scoped<T> {
     scope: Scope,
     inner: Option<T>,
+}
+
+impl<T: fmt::Debug> fmt::Debug for Scoped<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Scoped")
+            .field("scope", &self.scope)
+            .field("inner", &self.inner)
+            .finish()
+    }
 }
 
 impl<T> Scoped<T> {
@@ -252,6 +375,7 @@ impl<T> Scoped<T> {
         }
     }
 
+    /// Returns the captured snapshot without entering it.
     pub fn scope(&self) -> &Scope {
         &self.scope
     }
@@ -278,6 +402,11 @@ impl<T> Drop for Scoped<T> {
 impl<F: Future> Future for Scoped<F> {
     type Output = F::Output;
 
+    /// Polls the future in its captured scope.
+    ///
+    /// # Panics
+    ///
+    /// Panics if polled again after returning [`Poll::Ready`].
     fn poll(self: Pin<&mut Self>, cx: &mut task::Context<'_>) -> Poll<F::Output> {
         let (scope, mut inner) = self.project();
         let _guard = scope.enter();
@@ -294,15 +423,22 @@ impl<F: Future> Future for Scoped<F> {
 }
 
 #[cfg(feature = "stream")]
+#[cfg_attr(docsrs, doc(cfg(feature = "stream")))]
 impl<S: Stream> Stream for Scoped<S> {
     type Item = S::Item;
 
+    /// Polls the stream in its captured scope.
+    ///
+    /// # Panics
+    ///
+    /// May panic if the underlying stream is polled again after yielding `None`.
     fn poll_next(self: Pin<&mut Self>, cx: &mut task::Context<'_>) -> Poll<Option<Self::Item>> {
         let (scope, inner) = self.project();
         let _guard = scope.enter();
         inner.as_pin_mut().unwrap().poll_next(cx)
     }
 
+    /// Queries the underlying stream's size hint in its captured scope.
     fn size_hint(&self) -> (usize, Option<usize>) {
         let _guard = self.scope.enter();
         self.inner.as_ref().unwrap().size_hint()
