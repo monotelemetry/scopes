@@ -94,7 +94,7 @@ fn job(id: &'static str) -> impl Future<Output = ()> {
 #[test]
 fn interleaved_tasks_keep_their_snapshot_when_moving_between_threads() {
     let mut a = Box::pin(job("a"));
-    let mut b = Box::pin(job("b"));
+    let mut b = pin!(job("b"));
     let _guard = JOB.enter("outer");
     assert!(poll_once(a.as_mut()).is_pending());
     assert!(poll_once(b.as_mut()).is_pending());
