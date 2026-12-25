@@ -18,7 +18,6 @@ updates:
     directory: "/"
     schedule:
       interval: weekly
-    versioning-strategy: increase-if-necessary
     cooldown:
       default-days: 4
     commit-message:
