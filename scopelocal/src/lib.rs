@@ -15,15 +15,15 @@
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![deny(missing_docs)]
 
-//! Typed bindings for synchronous and asynchronous work.
+//! Typed scope-local bindings for synchronous and asynchronous work.
 //!
 //! Declare a static [`Key`] for each value. A binding lasts for the lifetime of its [`ScopeGuard`]
 //! on the current thread. Use [`ScopedExt`] to capture a [`Scope`] for work that may run later or
 //! on another thread. Enable the `stream` feature for stream support.
 //!
 //! ```
-//! use scopes::Key;
-//! use scopes::ScopedExt;
+//! use scopelocal::Key;
+//! use scopelocal::ScopedExt;
 //!
 //! static REQUEST_ID: Key<String> = Key::new();
 //!
@@ -61,7 +61,7 @@ use futures_core::Stream;
 /// the stable address required by a binding.
 ///
 /// ```compile_fail,E0716
-/// use scopes::Key;
+/// use scopelocal::Key;
 ///
 /// const USER: Key<&str> = Key::new();
 /// let _g = USER.bind("alice");

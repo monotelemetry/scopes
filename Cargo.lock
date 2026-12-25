@@ -9,7 +9,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "92d699e522242e69e3003b94ecc1f960f3a5e015aa7c5d7486e65ad01dd94f5e"
 
 [[package]]
-name = "scopes"
+name = "scopelocal"
 version = "0.1.0"
 dependencies = [
  "futures-core",
@@ -20,7 +20,7 @@ name = "tests-integration"
 version = "0.0.0"
 dependencies = [
  "futures-core",
- "scopes",
+ "scopelocal",
 ]
 
 [[package]]

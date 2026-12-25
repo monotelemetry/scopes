@@ -14,12 +14,12 @@
 
 [package]
 categories = ["asynchronous", "concurrency", "data-structures"]
-description = "Typed scoped values for synchronous and asynchronous Rust."
-documentation = "https://docs.rs/scopes"
+description = "Typed scope-local values for synchronous and asynchronous Rust."
+documentation = "https://docs.rs/scopelocal"
 edition.workspace = true
-keywords = ["async", "context", "scope", "scoped-value", "telemetry"]
+keywords = ["async", "context", "scope", "scope-local", "telemetry"]
 license.workspace = true
-name = "scopes"
+name = "scopelocal"
 readme.workspace = true
 repository.workspace = true
 rust-version.workspace = true

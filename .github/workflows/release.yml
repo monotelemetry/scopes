@@ -22,7 +22,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-scopes
+  group: release-scopelocal
   cancel-in-progress: false
 
 jobs:
@@ -47,9 +47,9 @@ jobs:
             exit 1
           fi
           version=$(cargo metadata --locked --no-deps --format-version 1 |
-            jq -er '.packages[] | select(.name == "scopes" and .publish != []) | .version')
+            jq -er '.packages[] | select(.name == "scopelocal" and .publish != []) | .version')
           if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match scopes $version."
+            echo "::error::Tag $GITHUB_REF_NAME does not match scopelocal $version."
             exit 1
           fi
           tag="${GITHUB_REF_NAME//./\\.}"
@@ -83,13 +83,13 @@ jobs:
         run: |
           version="${GITHUB_REF_NAME#v}"
           index="$RUNNER_TEMP/crate-index"
-          status=$(curl -sS --retry 3 -o "$index" -w '%{http_code}' https://index.crates.io/sc/op/scopes)
+          status=$(curl -sS --retry 3 -o "$index" -w '%{http_code}' https://index.crates.io/sc/op/scopelocal)
           if [[ "$status" == 404 ]]; then
             echo "state=first" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           if [[ "$status" != 200 ]]; then
-            echo "::error::Could not check scopes on crates.io (HTTP $status)."
+            echo "::error::Could not check scopelocal on crates.io (HTTP $status)."
             exit 1
           fi
           checksum=$(jq -r --arg v "$version" 'select(.vers == $v) | if .yanked then error("yanked version") else .cksum end' "$index")
@@ -97,26 +97,26 @@ jobs:
             echo "state=pending" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          cargo package --locked --package scopes --no-verify
-          echo "$checksum  target/package/scopes-$version.crate" | sha256sum --check -
-          echo "scopes $version is already published."
-      - name: Publish the first version of scopes
+          cargo package --locked --package scopelocal --no-verify
+          echo "$checksum  target/package/scopelocal-$version.crate" | sha256sum --check -
+          echo "scopelocal $version is already published."
+      - name: Publish the first version of scopelocal
         if: steps.registry.outputs.state == 'first'
         shell: bash
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
         run: |
           if [[ -z "$CARGO_REGISTRY_TOKEN" ]]; then
-            echo "::error::Set CARGO_REGISTRY_TOKEN in the release environment for the first publication of scopes."
+            echo "::error::Set CARGO_REGISTRY_TOKEN in the release environment for the first publication of scopelocal."
             exit 1
           fi
-          cargo publish --locked --package scopes --no-verify
+          cargo publish --locked --package scopelocal --no-verify
       - name: Authenticate with crates.io
         if: steps.registry.outputs.state == 'pending'
         id: auth
         uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9
-      - name: Publish scopes
+      - name: Publish scopelocal
         if: steps.registry.outputs.state == 'pending'
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
-        run: cargo publish --locked --package scopes --no-verify
+        run: cargo publish --locked --package scopelocal --no-verify

@@ -27,7 +27,7 @@ fn main() {
         None | Some("-h" | "--help") => println!("{USAGE}"),
         Some("check") if args.is_empty() => {
             for targets in [
-                &["--package", "scopes", "--no-default-features"][..],
+                &["--package", "scopelocal", "--no-default-features"][..],
                 &[
                     "--package",
                     "tests-integration",
@@ -56,7 +56,7 @@ fn main() {
                 args.push("--nocapture".into());
             }
             for targets in [
-                &["--package", "scopes", "--no-default-features"][..],
+                &["--package", "scopelocal", "--no-default-features"][..],
                 &["--package", "tests-integration", "--no-default-features"],
                 &["--workspace", "--all-features"],
             ] {
@@ -123,7 +123,7 @@ fn lint(fix: bool) {
             "+nightly",
             "doc",
             "--package",
-            "scopes",
+            "scopelocal",
             "--all-features",
             "--no-deps",
             "--locked",

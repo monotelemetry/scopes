@@ -56,7 +56,7 @@ jobs:
       - run: cargo update --workspace --locked
       - run: cargo x check
       - run: cargo x lint
-      - run: cargo package --locked --package scopes
+      - run: cargo package --locked --package scopelocal
 
   test:
     name: Run tests

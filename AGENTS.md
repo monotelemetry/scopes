@@ -6,7 +6,7 @@ This document is the single source of truth for workspace structure, development
 
 | Directory           | Package             | Purpose                                                                                             |
 | :------------------ | :------------------ | :-------------------------------------------------------------------------------------------------- |
-| `scopes`            | `scopes`            | Core library crate providing `Key`, `Scope`, `ScopeGuard`, `Scoped`, and `ScopedExt`.               |
+| `scopelocal`        | `scopelocal`        | Core library crate providing `Key`, `Scope`, `ScopeGuard`, `Scoped`, and `ScopedExt`.                 |
 | `tests-integration` | `tests-integration` | End-to-end synchronous guard, `Future`, `Stream`, and cross-thread closure tests (`publish = false`). |
 | `xtask`             | `x`                 | Workspace automation entrypoint exposed via the `cargo x` alias in `.cargo/config.toml`.            |
 
@@ -15,7 +15,7 @@ This document is the single source of truth for workspace structure, development
 Use `cargo x` as the single entrypoint for repository checks and automation:
 
 ```shell
-cargo x check        # Check scopes without default features and workspace targets with all features
+cargo x check        # Check scopelocal without default features and workspace targets with all features
 cargo x test         # Run no-default-features and all-features tests across the workspace
 cargo x lint         # Run nightly rustfmt, clippy, taplo, typos, hawkeye, and docsrs rustdoc checks
 cargo x lint --fix   # Automatically apply rustfmt, clippy, taplo, and hawkeye fixes

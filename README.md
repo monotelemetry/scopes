@@ -1,23 +1,23 @@
-# Scopes
+# ScopeLocal
 
-[![crates.io](https://img.shields.io/crates/v/scopes.svg)](https://crates.io/crates/scopes)
-[![Documentation](https://docs.rs/scopes/badge.svg)](https://docs.rs/scopes)
+[![crates.io](https://img.shields.io/crates/v/scopelocal.svg)](https://crates.io/crates/scopelocal)
+[![Documentation](https://docs.rs/scopelocal/badge.svg)](https://docs.rs/scopelocal)
 [![CI](https://github.com/monotelemetry/scopes/actions/workflows/ci.yml/badge.svg)](https://github.com/monotelemetry/scopes/actions/workflows/ci.yml)
 
-Typed scoped values for synchronous and asynchronous Rust.
+Typed scope-local values for synchronous and asynchronous Rust.
 
 Bind process-local values to static [`Key`]s without tying code to a specific async runtime or serializing values to strings. The crate uses only the standard library by default, with an optional `stream` feature for [`futures_core::Stream`].
 
 ## Getting started
 
 ```shell
-cargo add scopes
+cargo add scopelocal
 ```
 
 ```rust
-use scopes::Key;
-use scopes::Scope;
-use scopes::ScopedExt;
+use scopelocal::Key;
+use scopelocal::Scope;
+use scopelocal::ScopedExt;
 
 static USER: Key<String> = Key::new();
 static ATTEMPT: Key<u32> = Key::new();

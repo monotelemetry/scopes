@@ -26,9 +26,9 @@ use std::task::Waker;
 
 #[cfg(feature = "stream")]
 use futures_core::Stream;
-use scopes::Key;
-use scopes::Scope;
-use scopes::ScopedExt;
+use scopelocal::Key;
+use scopelocal::Scope;
+use scopelocal::ScopedExt;
 
 static USER: Key<&str> = Key::new();
 static JOB: Key<&str> = Key::new();

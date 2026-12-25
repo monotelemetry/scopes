@@ -19,13 +19,13 @@ publish = false
 rust-version.workspace = true
 
 [features]
-stream = ["dep:futures-core", "scopes/stream"]
+stream = ["dep:futures-core", "scopelocal/stream"]
 
 [dependencies]
 futures-core = { workspace = true, optional = true }
 
 [dev-dependencies]
-scopes = { workspace = true }
+scopelocal = { workspace = true }
 
 [lints]
 workspace = true
