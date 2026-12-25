@@ -12,30 +12,28 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-[package]
-description = "Typed scoped values for synchronous and asynchronous Rust."
+[workspace]
+members = ["scopes", "tests-integration", "xtask"]
+resolver = "3"
+
+[workspace.package]
 edition = "2024"
 license = "Apache-2.0"
-name = "scopes"
+readme = "README.md"
 repository = "https://github.com/monotelemetry/scopes"
 rust-version = "1.91.0"
-version = "0.1.0"
 
-[package.metadata.docs.rs]
-all-features = true
+[workspace.dependencies]
+futures-core = { version = "0.3.34", default-features = false }
+scopes = { path = "scopes" }
 
-[features]
-stream = ["dep:futures-core"]
-
-[dependencies]
-futures-core = { version = "0.3.34", default-features = false, optional = true }
-
-[lints.rust]
+[workspace.lints.rust]
 unknown_lints = "deny"
 unsafe_code = "deny"
 unsafe_op_in_unsafe_fn = "deny"
 unused_must_use = "deny"
 
-[lints.clippy]
+[workspace.lints.clippy]
 allow_attributes = "deny"
 dbg_macro = "deny"
+missing_safety_doc = "deny"

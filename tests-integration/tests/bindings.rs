@@ -26,9 +26,9 @@ use std::task::Waker;
 
 #[cfg(feature = "stream")]
 use futures_core::Stream;
-use scopes::InScope;
 use scopes::Key;
 use scopes::Scope;
+use scopes::ScopedExt;
 
 static USER: Key<&str> = Key::new();
 static JOB: Key<&str> = Key::new();
@@ -51,6 +51,26 @@ fn keys_distinguish_same_typed_values_and_updates_are_local() {
         assert_eq!(Scope::current().get(&JOB), Some(&"import"));
     }
     assert_eq!(Scope::current().get(&JOB), None);
+}
+
+#[test]
+fn key_get_clones_the_innermost_visible_binding() {
+    static NAME: Key<String> = Key::new();
+
+    assert_eq!(NAME.get(), None);
+    let outer = NAME.bind("alice".into());
+    let inner = NAME.bind("bob".into());
+    let captured = NAME.get();
+    {
+        let _isolated = Scope::new().enter();
+        assert_eq!(NAME.get(), None);
+    }
+    assert_eq!(NAME.get().as_deref(), Some("bob"));
+    drop(inner);
+    assert_eq!(NAME.get().as_deref(), Some("alice"));
+    drop(outer);
+    assert_eq!(NAME.get(), None);
+    assert_eq!(captured.as_deref(), Some("bob"));
 }
 
 #[test]
@@ -103,7 +123,7 @@ fn job(id: &'static str) -> impl Future<Output = ()> {
             Poll::Ready(())
         }
     })
-    .in_scope()
+    .in_current_scope()
 }
 
 #[test]
@@ -194,7 +214,7 @@ fn panicking_poll_restores_the_caller() {
 fn bound_future_is_polled_inline() {
     let marker = 0u8;
     let probe = poll_fn(move |_| Poll::Ready(std::ptr::from_ref(&marker).addr()));
-    let mut task = pin!(probe.in_scope());
+    let mut task = pin!(probe.in_current_scope());
     let bound = task.as_ref().get_ref();
     let start = std::ptr::from_ref(bound).addr();
     let range = start..start + size_of_val(bound);
@@ -206,7 +226,8 @@ fn completing_or_cancelling_drops_the_pinned_future_in_place() {
     struct Probe<'a> {
         address: Cell<Option<usize>>,
         seen: &'a Cell<Option<&'static str>>,
-        _pin: PhantomPinned,
+        #[expect(dead_code, reason = "opts out of Unpin to test pinned drop in place")]
+        pin: PhantomPinned,
     }
 
     impl Future for Probe<'_> {
@@ -237,7 +258,7 @@ fn completing_or_cancelling_drops_the_pinned_future_in_place() {
         let probe = Probe {
             address: Cell::new(None),
             seen: &seen,
-            _pin: PhantomPinned,
+            pin: PhantomPinned,
         };
         let mut task = Box::pin(probe.with_scope(Scope::new().with(&JOB, "task")));
         assert!(poll_once(task.as_mut()).is_pending());
@@ -256,7 +277,7 @@ fn completing_or_cancelling_drops_the_pinned_future_in_place() {
 fn a_closure_captures_at_binding_time_and_restores_the_worker() {
     let callback = {
         let _guard = JOB.bind("submitted");
-        (|| Scope::current().get(&JOB).copied()).in_scope()
+        (|| Scope::current().get(&JOB).copied()).in_current_scope()
     };
     std::thread::spawn(move || {
         let _guard = JOB.bind("worker");
@@ -273,7 +294,8 @@ fn streams_use_the_bound_snapshot_for_each_poll_and_drop() {
     struct Events<'a> {
         seen: &'a Cell<Option<&'static str>>,
         address: Cell<Option<usize>>,
-        _pin: PhantomPinned,
+        #[expect(dead_code, reason = "opts out of Unpin to test pinned drop in place")]
+        pin: PhantomPinned,
     }
 
     impl Stream for Events<'_> {
@@ -305,7 +327,7 @@ fn streams_use_the_bound_snapshot_for_each_poll_and_drop() {
     let events = Events {
         seen: &seen,
         address: Cell::new(None),
-        _pin: PhantomPinned,
+        pin: PhantomPinned,
     };
     let mut stream = Box::pin(events.with_scope(Scope::new().with(&JOB, "stream")));
     assert_eq!(stream.size_hint(), (1, None));

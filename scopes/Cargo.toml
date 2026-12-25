@@ -1,0 +1,39 @@
+# Copyright 2026 MonoTelemetry Developers
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+[package]
+categories = ["asynchronous", "concurrency", "data-structures"]
+description = "Typed scoped values for synchronous and asynchronous Rust."
+documentation = "https://docs.rs/scopes"
+edition.workspace = true
+keywords = ["async", "context", "scope", "scoped-value", "telemetry"]
+license.workspace = true
+name = "scopes"
+readme.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+version = "0.1.0"
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[features]
+stream = ["dep:futures-core"]
+
+[dependencies]
+futures-core = { workspace = true, optional = true }
+
+[lints]
+workspace = true
