@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.0.2 (2026-12-26)
+
+- Reject coercions that change the value type of a `Key<T>` at compile time. These coercions could cause `get()` to return `None` for a bound key.
+
 ## v0.0.1 (2026-12-26)
 
 - Bind typed values with `Key::bind` and enter immutable snapshots with `Scope::enter`.
