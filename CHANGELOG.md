@@ -1,5 +1,7 @@
 # Changelog
 
-## Unreleased
+## v0.0.1 (2026-12-26)
 
-- Bind typed values to a scope and pass snapshots to synchronous code, futures and streams.
+- Bind typed values with `Key::bind` and enter immutable snapshots with `Scope::enter`.
+- Bind futures and closures to the current scope with `in_current_scope()` or to a saved snapshot with `in_scope(scope)`.
+- Enable the optional `stream` feature to use both methods on streams. The default build has no dependencies.

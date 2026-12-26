@@ -23,7 +23,7 @@ name = "scopes"
 readme.workspace = true
 repository.workspace = true
 rust-version.workspace = true
-version = "0.1.0"
+version = "0.0.1"
 
 [package.metadata.docs.rs]
 all-features = true
