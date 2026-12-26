@@ -69,7 +69,7 @@ use futures_core::Stream;
 pub struct Key<T> {
     // Interior mutability prevents promotion of a const key to a shared static address.
     id: AtomicU8,
-    marker: PhantomData<fn() -> T>,
+    marker: PhantomData<fn(T) -> T>,
 }
 
 impl<T> Key<T> {
