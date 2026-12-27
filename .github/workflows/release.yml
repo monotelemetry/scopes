@@ -84,10 +84,6 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           index="$RUNNER_TEMP/crate-index"
           status=$(curl -sS --retry 3 -o "$index" -w '%{http_code}' https://index.crates.io/sc/op/scopes)
-          if [[ "$status" == 404 ]]; then
-            echo "state=first" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
           if [[ "$status" != 200 ]]; then
             echo "::error::Could not check scopes on crates.io (HTTP $status)."
             exit 1
@@ -100,17 +96,6 @@ jobs:
           cargo package --locked --package scopes --no-verify
           echo "$checksum  target/package/scopes-$version.crate" | sha256sum --check -
           echo "scopes $version is already published."
-      - name: Publish the first version of scopes
-        if: steps.registry.outputs.state == 'first'
-        shell: bash
-        env:
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
-        run: |
-          if [[ -z "$CARGO_REGISTRY_TOKEN" ]]; then
-            echo "::error::Set CARGO_REGISTRY_TOKEN in the release environment for the first publication of scopes."
-            exit 1
-          fi
-          cargo publish --locked --package scopes --no-verify
       - name: Authenticate with crates.io
         if: steps.registry.outputs.state == 'pending'
         id: auth
