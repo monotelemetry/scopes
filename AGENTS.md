@@ -1,6 +1,10 @@
 # Repository Guidelines
 
-This document is the single source of truth for workspace structure, development commands, Rust style, documentation contracts, testing, and pull request conventions for both human contributors and coding agents. Keep documented workflows synchronized with structural changes, and run `cargo x check`, `cargo x test`, and `cargo x lint` before submitting work.
+Read [AGENTS.md](https://github.com/monotelemetry/.github/blob/main/AGENTS.md) and [DESIGN.md](https://github.com/monotelemetry/.github/blob/main/DESIGN.md) from `monotelemetry/.github`. Prefer a local checkout of that repository when available.
+
+Keep scope binding independent of the values it carries. This standalone crate has no knowledge of event fields, emitters or wire protocols.
+
+Keep documented workflows synchronized with structural changes, and run `cargo x check`, `cargo x test`, and `cargo x lint` before submitting work.
 
 ## Workspace Layout
 
