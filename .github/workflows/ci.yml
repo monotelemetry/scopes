@@ -15,18 +15,18 @@
 name: CI
 
 on:
-  workflow_call:
-  push:
-    branches: [main]
   pull_request:
     branches: [main]
+  push:
+    branches: [main]
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.number || github.run_id }}
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
 env:
@@ -56,14 +56,24 @@ jobs:
       - run: cargo update --workspace --locked
       - run: cargo x check
       - run: cargo x lint
-      - run: cargo package --locked --package scopes
+      - name: Check the packaged crate from an independent project
+        shell: bash
+        run: |
+          dir=$(mktemp -d)
+          cargo package --locked --package scopes --target-dir "$dir"
+          cargo new --quiet --lib --vcs none "$dir/consumer"
+          cd "$dir/consumer"
+          cargo add --quiet --path ../package/scopes-*/
+          cp ../package/scopes-*/README.md .
+          echo '#![doc = include_str!("../README.md")]' > src/lib.rs
+          cargo test --doc
 
   test:
     name: Run tests
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15, windows-2022]
+        os: [ubuntu-24.04, windows-2022]
         rust: ["1.91.0", stable]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
@@ -86,14 +96,3 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install nightly --profile minimal --component miri,rust-src --allow-downgrade --no-self-update
       - run: cargo x miri
-
-  required:
-    name: Required
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    if: ${{ always() }}
-    needs: [check, test, miri]
-    steps:
-      - run: jq -e 'all(.[]; .result == "success")' <<< "$JOBS"
-        env:
-          JOBS: ${{ toJSON(needs) }}

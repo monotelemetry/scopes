@@ -24,7 +24,7 @@ cargo x lint --fix   # Automatically apply rustfmt, clippy, taplo, and hawkeye f
 cargo x miri         # Run Miri memory-safety checks under Stacked Borrows and Tree Borrows
 ```
 
-`cargo x lint` and `cargo x miri` require a `nightly` toolchain (`rustfmt`, `clippy`, `miri`, `rust-src`). CI also verifies the workspace MSRV (`rust-version` in `Cargo.toml`) and `stable` across Linux, macOS, and Windows.
+`cargo x lint` and `cargo x miri` require a `nightly` toolchain (`rustfmt`, `clippy`, `miri`, `rust-src`). CI also verifies the workspace MSRV (`rust-version` in `Cargo.toml`) and `stable` on Linux and Windows.
 
 ## Rust Style
 

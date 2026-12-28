@@ -18,6 +18,7 @@ updates:
     directory: "/"
     schedule:
       interval: weekly
+    versioning-strategy: lockfile-only
     cooldown:
       default-days: 4
     commit-message:
