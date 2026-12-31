@@ -199,18 +199,34 @@ fn cancelling_a_repolled_future_preserves_its_mutable_self_borrow() {
 }
 
 #[test]
-fn panicking_poll_restores_the_caller() {
-    let _guard = JOB.bind("caller");
-    let result = catch_unwind(AssertUnwindSafe(|| {
-        let task = async {
-            assert_eq!(Scope::current().get(&JOB), Some(&"task"));
+fn panicking_poll_restores_both_the_caller_and_the_task() {
+    struct Panics<'a>(&'a Cell<Option<&'static str>>);
+
+    impl Future for Panics<'_> {
+        type Output = ();
+
+        fn poll(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<()> {
+            self.0.set(JOB.get());
             panic!("poll");
         }
-        .in_scope(Scope::new().with(&JOB, "task"));
-        let _ = poll_once(pin!(task));
-    }));
+    }
+
+    impl Drop for Panics<'_> {
+        fn drop(&mut self) {
+            self.0.set(JOB.get());
+        }
+    }
+
+    let _guard = JOB.bind("caller");
+    let seen = Cell::new(None);
+    let mut task = Box::pin(Panics(&seen).in_scope(Scope::new().with(&JOB, "task")));
+    let result = catch_unwind(AssertUnwindSafe(|| poll_once(task.as_mut())));
     assert!(result.is_err());
-    assert_eq!(Scope::current().get(&JOB), Some(&"caller"));
+    assert_eq!(seen.take(), Some("task"));
+    assert_eq!(JOB.get(), Some("caller"));
+    drop(task);
+    assert_eq!(seen.get(), Some("task"));
+    assert_eq!(JOB.get(), Some("caller"));
 }
 
 #[test]

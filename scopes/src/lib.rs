@@ -100,8 +100,7 @@ impl<T: Send + Sync + 'static> Key<T> {
             id: &self.id,
             value: Arc::new(value),
         };
-        let scope = Scope::current().insert(entry.clone());
-        push(scope, Some(entry))
+        Scope::current().insert(entry.clone()).push(Some(entry))
     }
 
     /// Clones the current thread's binding for this key, or returns `None` if it is absent.
@@ -147,21 +146,6 @@ thread_local! {
     static CURRENT: RefCell<Vec<Frame>> = const { RefCell::new(Vec::new()) };
 }
 
-fn push(scope: Scope, binding: Option<Entry>) -> ScopeGuard {
-    let id = CURRENT
-        .try_with(|slot| {
-            let mut stack = slot.borrow_mut();
-            let id = stack.last().map_or(0, |frame| frame.id + 1);
-            stack.push(Frame { id, scope, binding });
-            id
-        })
-        .ok();
-    ScopeGuard {
-        id,
-        thread: PhantomData,
-    }
-}
-
 /// A thread-local guard that removes its binding or entered scope when dropped.
 ///
 /// Guards may be dropped out of order. Later [`Key::bind`] bindings remain in effect over the
@@ -183,25 +167,48 @@ impl fmt::Debug for ScopeGuard {
     }
 }
 
+impl ScopeGuard {
+    fn pop(&mut self) -> Option<Scope> {
+        let id = self.id.take()?;
+        CURRENT
+            .try_with(|slot| {
+                let mut stack = slot.borrow_mut();
+                if stack.last()?.id == id {
+                    return stack.pop();
+                }
+                let index = stack.iter().rposition(|frame| frame.id == id)?;
+                let removed = stack.remove(index);
+                let (previous, children) = stack.split_at_mut(index);
+                let mut parent = previous.last().map(|frame| &frame.scope);
+                for child in children {
+                    let Some(entry) = &child.binding else { break };
+                    child.scope = parent.unwrap_or(&Scope::new()).insert(entry.clone());
+                    parent = Some(&child.scope);
+                }
+                Some(removed)
+            })
+            .ok()
+            .flatten()
+            .map(|frame| frame.scope)
+    }
+}
+
 impl Drop for ScopeGuard {
     fn drop(&mut self) {
-        let Some(id) = self.id else { return };
-        let _ = CURRENT.try_with(|slot| {
-            let mut stack = slot.borrow_mut();
-            if stack.last()?.id == id {
-                return stack.pop();
-            }
-            let index = stack.iter().rposition(|frame| frame.id == id)?;
-            let removed = stack.remove(index);
-            let (previous, children) = stack.split_at_mut(index);
-            let mut parent = previous.last().map(|frame| &frame.scope);
-            for child in children {
-                let Some(entry) = &child.binding else { break };
-                child.scope = parent.unwrap_or(&Scope::new()).insert(entry.clone());
-                parent = Some(&child.scope);
-            }
-            Some(removed)
-        });
+        self.pop();
+    }
+}
+
+struct Restore<'a> {
+    scope: &'a mut Scope,
+    guard: ScopeGuard,
+}
+
+impl Drop for Restore<'_> {
+    fn drop(&mut self) {
+        if let Some(scope) = self.guard.pop() {
+            *self.scope = scope;
+        }
     }
 }
 
@@ -286,7 +293,32 @@ impl Scope {
     ///
     /// Keys absent from this snapshot are hidden even if bound in the enclosing scope.
     pub fn enter(&self) -> ScopeGuard {
-        push(self.clone(), None)
+        self.clone().push(None)
+    }
+
+    #[inline]
+    fn push(&mut self, binding: Option<Entry>) -> ScopeGuard {
+        let id = CURRENT
+            .try_with(|slot| {
+                let mut stack = slot.borrow_mut();
+                let id = stack.last().map_or(0, |frame| frame.id + 1);
+                stack.push(Frame {
+                    id,
+                    scope: std::mem::take(self),
+                    binding,
+                });
+                id
+            })
+            .ok();
+        ScopeGuard {
+            id,
+            thread: PhantomData,
+        }
+    }
+
+    fn enter_mut(&mut self) -> Restore<'_> {
+        let guard = self.push(None);
+        Restore { scope: self, guard }
     }
 }
 
@@ -378,14 +410,13 @@ impl<T> Scoped<T> {
         }
     }
 
-    fn project(self: Pin<&mut Self>) -> (&Scope, Pin<&mut Option<T>>) {
+    fn project(self: Pin<&mut Self>) -> (&mut Scope, Pin<&mut Option<T>>) {
         // SAFETY: Scoped is not repr(packed) and relies solely on compiler-generated Unpin,
         // so Scoped<T>: Unpin iff T: Unpin. Poll and Drop replace inner only in place.
-        // The shared borrow covers only scope, disjoint from the structurally pinned inner.
         #[expect(unsafe_code, reason = "structural pin projection of Scoped::inner")]
         unsafe {
             let this = self.get_unchecked_mut();
-            (&this.scope, Pin::new_unchecked(&mut this.inner))
+            (&mut this.scope, Pin::new_unchecked(&mut this.inner))
         }
     }
 }
@@ -395,7 +426,7 @@ impl<T> Drop for Scoped<T> {
         // Match the discriminant in place. is_some() would create an &Option<T> and retag
         // the suspended Freeze coroutine, invalidating its mutable self-borrows.
         let Some(_) = self.inner else { return };
-        let _guard = self.scope.enter();
+        let _guard = self.scope.enter_mut();
         // Assignment drops the pinned value in place before writing None.
         self.inner = None;
     }
@@ -411,7 +442,7 @@ impl<F: Future> Future for Scoped<F> {
     /// Panics if polled again after returning [`Poll::Ready`].
     fn poll(self: Pin<&mut Self>, cx: &mut task::Context<'_>) -> Poll<F::Output> {
         let (scope, mut inner) = self.project();
-        let _guard = scope.enter();
+        let _guard = scope.enter_mut();
         let result = inner
             .as_mut()
             .as_pin_mut()
@@ -436,7 +467,7 @@ impl<S: Stream> Stream for Scoped<S> {
     /// May panic if the underlying stream is polled again after yielding `None`.
     fn poll_next(self: Pin<&mut Self>, cx: &mut task::Context<'_>) -> Poll<Option<Self::Item>> {
         let (scope, inner) = self.project();
-        let _guard = scope.enter();
+        let _guard = scope.enter_mut();
         inner.as_pin_mut().unwrap().poll_next(cx)
     }
 
