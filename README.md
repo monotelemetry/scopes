@@ -23,15 +23,18 @@ static USER: Key<String> = Key::new();
 static ATTEMPT: Key<u32> = Key::new();
 
 fn main() {
-    let _user = USER.bind("alice".to_owned());
+    let _user = USER.value("alice".to_owned()).bind();
     {
-        let _attempt = ATTEMPT.bind(1);
+        let _attempt = ATTEMPT.value(1).bind();
         assert_eq!(USER.get().as_deref(), Some("alice"));
         assert_eq!(ATTEMPT.get(), Some(1));
     }
     assert_eq!(ATTEMPT.get(), None);
 
-    let isolated = Scope::new().with(&ATTEMPT, 2);
+    let retry = (|| (USER.get(), ATTEMPT.get())).bind(ATTEMPT.value(2));
+    assert_eq!(retry(), (Some("alice".to_owned()), Some(2)));
+
+    let isolated = Scope::new().with(ATTEMPT.value(2));
     let callback = (|| (USER.get(), ATTEMPT.get())).in_scope(isolated);
     assert_eq!(callback(), (None, Some(2)));
 }
@@ -39,10 +42,16 @@ fn main() {
 
 ## Binding and propagation
 
-- **Static keys**: Declare each key as a `static` item (`static USER: Key<User> = Key::new();`). Distinct `static` keys of the same value type have distinct identities.
-- **Synchronous overlays vs. full snapshots**: `KEY.bind(value)` overlays one binding onto [`Scope::current()`] until the returned `ScopeGuard` is dropped, including out-of-order guard drops. `scope.enter()` activates that complete [`Scope`] snapshot on the current thread, hiding outer bindings absent from `scope`. Drop guards before any `.await`.
-- **Reading values**: Call `KEY.get()` when `T: Clone`, or inspect a captured snapshot directly with `scope.get(&KEY)` without cloning `T`.
-- **Futures, streams, and closures**: Import [`ScopedExt`] and call `work.in_current_scope()` before spawning to capture `Scope::current()`, or `work.in_scope(scope)` to bind an explicit snapshot. `Scoped<T>` enters its bound snapshot on each poll (and `Stream::size_hint`) and while dropping the inner future or stream on completion or cancellation, restoring the worker thread's previous scope afterward.
+Declare each key as a `static`. Read its active value with `KEY.get()` when the value implements `Clone`, or borrow it from a snapshot with `scope.get(&KEY)`.
+
+| Bindings            | Synchronous block         | Future, stream or closure     |
+| :------------------ | :------------------------ | :---------------------------- |
+| Replace one key     | `KEY.value(value).bind()` | `work.bind(KEY.value(value))` |
+| Activate a snapshot | `scope.enter()`           | `work.in_scope(scope)`        |
+
+Drop synchronous guards before awaiting. Import `ScopedExt` to wrap work. A single binding inherits the caller's other values at each poll, stream size hint, cancellation or closure call. A snapshot hides all keys absent from it. Use `work.in_current_scope()` before spawning to capture the caller's bindings.
+
+When `a` and `b` bind the same key, `scope.with(a).with(b)` stores `b`. Wrapping work nests the bindings, so `work.bind(a).bind(b)` sees `a`. To replace a value in a snapshot, use `work.in_scope(scope.with(a))`.
 
 ## Development
 
