@@ -258,12 +258,6 @@ impl Drop for Restore<'_> {
     }
 }
 
-impl AsRef<Scope> for Scope {
-    fn as_ref(&self) -> &Scope {
-        self
-    }
-}
-
 impl Scope {
     /// Creates an empty snapshot.
     pub const fn new() -> Self {
@@ -393,7 +387,7 @@ pub trait ScopedExt<K: ?Sized = ()>: Sized {
 
     /// Runs the work in the supplied snapshot, hiding any outer bindings.
     /// Use `work.in_scope(base.with(binding))` to replace a key in that snapshot.
-    fn in_scope(self, scope: impl Into<Scope>) -> Self::Scoped;
+    fn in_scope(self, scope: Scope) -> Self::Scoped;
 
     /// Shadows one key while the work runs, including each poll and cancellation.
     /// Other keys come from the caller at execution time. The innermost binding wins.
@@ -419,8 +413,8 @@ pub trait ScopedExt<K: ?Sized = ()>: Sized {
 impl<F: Future> ScopedExt for F {
     type Scoped = Scoped<F>;
 
-    fn in_scope(self, scope: impl Into<Scope>) -> Self::Scoped {
-        Scoped::new(Layer::Snapshot(scope.into()), self)
+    fn in_scope(self, scope: Scope) -> Self::Scoped {
+        Scoped::new(Layer::Snapshot(scope), self)
     }
 
     fn bind(self, binding: impl Into<Binding>) -> Self::Scoped {
@@ -433,8 +427,8 @@ impl<F: Future> ScopedExt for F {
 impl<S: Stream> ScopedExt<dyn Stream<Item = S::Item>> for S {
     type Scoped = Scoped<S>;
 
-    fn in_scope(self, scope: impl Into<Scope>) -> Self::Scoped {
-        Scoped::new(Layer::Snapshot(scope.into()), self)
+    fn in_scope(self, scope: Scope) -> Self::Scoped {
+        Scoped::new(Layer::Snapshot(scope), self)
     }
 
     fn bind(self, binding: impl Into<Binding>) -> Self::Scoped {
@@ -448,8 +442,7 @@ where
 {
     type Scoped = Box<dyn FnOnce() -> R + Send + 'a>;
 
-    fn in_scope(self, scope: impl Into<Scope>) -> Self::Scoped {
-        let scope = scope.into();
+    fn in_scope(self, scope: Scope) -> Self::Scoped {
         Box::new(move || {
             let _guard = scope.enter();
             self()
