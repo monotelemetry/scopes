@@ -57,8 +57,18 @@ use futures_core::Stream;
 
 /// A typed binding identifier distinguished by its address, even among keys of the same type.
 ///
-/// Declare each key as a `static`. A `const` creates a temporary at each use and cannot supply
-/// the stable address required by a binding.
+/// Declare each key as a `static` so every use refers to the same address.
+///
+/// ```
+/// use scopes::Key;
+/// use scopes::Scope;
+///
+/// static USER: Key<&str> = Key::new();
+/// let _guard = Scope::bind(USER.value("alice"));
+/// assert_eq!(USER.get(), Some("alice"));
+/// ```
+///
+/// Binding a `const` key fails to compile because each use creates a temporary.
 ///
 /// ```compile_fail,E0716
 /// use scopes::Key;
