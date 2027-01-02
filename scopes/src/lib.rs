@@ -138,9 +138,9 @@ impl<T: Send + Sync + 'static> Key<T> {
     }
 }
 
-/// An override for a single [`Key`].
+/// An override for a single `Key`.
 ///
-/// Creating a binding with [`Key::value`] or [`Key::unset`] leaves the current scope unchanged.
+/// Creating a binding with `Key::value` or `Key::unset` leaves the current scope unchanged.
 #[derive(Clone)]
 #[must_use]
 pub struct Binding {
@@ -299,12 +299,13 @@ impl Scope {
                 if let Some(scope) = top.snapshot() {
                     return Some(scope.clone());
                 }
+                let empty = Self::new();
                 let (start, base) = parents
                     .iter()
                     .enumerate()
                     .rev()
-                    .find_map(|(i, frame)| frame.snapshot().map(|base| (i + 1, base.clone())))
-                    .unwrap_or_default();
+                    .find_map(|(i, frame)| frame.snapshot().map(|base| (i + 1, base)))
+                    .unwrap_or((0, &empty));
                 let scope = base.overlay(&stack[start..]);
                 stack.last_mut()?.cached = Some(scope.clone());
                 Some(scope)
