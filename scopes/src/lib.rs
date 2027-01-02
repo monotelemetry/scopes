@@ -83,7 +83,7 @@ impl<T> Key<T> {
         }
     }
 
-    /// Hides this key for a block or task, or removes it from a snapshot.
+    /// Creates a binding that makes lookups for this key return `None`.
     pub const fn unset(&'static self) -> Binding {
         Binding {
             id: &self.id,
@@ -101,7 +101,7 @@ impl<T> fmt::Debug for Key<T> {
 }
 
 impl<T: Send + Sync + 'static> Key<T> {
-    /// Pairs this key with a value without activating it.
+    /// Creates a binding that supplies `value` for this key.
     pub fn value(&'static self, value: T) -> Binding {
         Binding {
             id: &self.id,
@@ -138,8 +138,9 @@ impl<T: Send + Sync + 'static> Key<T> {
     }
 }
 
-/// Sets or hides one key for [blocks](Scope::bind), [snapshots](Scope::with) or
-/// [tasks](ScopedExt::bind).
+/// An override for a single [`Key`].
+///
+/// Creating a binding with [`Key::value`] or [`Key::unset`] leaves the current scope unchanged.
 #[derive(Clone)]
 #[must_use]
 pub struct Binding {
@@ -375,11 +376,6 @@ impl Scope {
             .chain(entries.get(index + 1..).unwrap_or_default().iter().cloned())
             .collect();
         Self(Some(next))
-    }
-
-    /// Returns a snapshot omitting `key`, preserving all other bindings.
-    pub fn without<T>(&self, key: &'static Key<T>) -> Self {
-        self.with(key.unset())
     }
 
     /// Makes this snapshot current on this thread until the returned guard is dropped.

@@ -38,7 +38,7 @@ fn keys_distinguish_same_typed_values_and_updates_are_local() {
     let root = Scope::new()
         .with(USER.value("alice"))
         .with(JOB.value("import"));
-    let child = root.with(USER.value("bob")).without(&JOB);
+    let child = root.with(USER.value("bob")).with(JOB.unset());
     assert_eq!(child.get(&USER), Some(&"bob"));
     assert_eq!(child.get(&JOB), None);
     assert_eq!(root.get(&USER), Some(&"alice"));
