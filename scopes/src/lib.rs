@@ -17,18 +17,19 @@
 
 //! Typed bindings for synchronous and asynchronous work.
 //!
-//! Use [`Key::value`] to pair a static key with a value. Use [`Binding::bind`] for a synchronous
+//! Use [`Key::value`] to pair a static key with a value. Use [`Scope::bind`] for a synchronous
 //! block or [`ScopedExt::bind`] for a future, stream or closure. [`Scope`] captures all bindings
 //! for work that may run later or on another thread. Enable the `stream` feature for streams.
 //!
 //! ```
 //! use scopes::Key;
+//! use scopes::Scope;
 //! use scopes::ScopedExt;
 //!
 //! static REQUEST_ID: Key<String> = Key::new();
 //!
 //! let log_request = {
-//!     let _request = REQUEST_ID.value("req-42".into()).bind();
+//!     let _request = Scope::bind(REQUEST_ID.value("req-42".into()));
 //!     (|| format!("handled {}", REQUEST_ID.get().unwrap())).in_current_scope()
 //! };
 //! assert_eq!(REQUEST_ID.get(), None);
@@ -42,7 +43,6 @@ use std::any::Any;
 use std::cell::RefCell;
 use std::fmt;
 use std::future::Future;
-use std::iter;
 use std::marker::PhantomData;
 use std::pin::Pin;
 use std::ptr;
@@ -57,14 +57,25 @@ use futures_core::Stream;
 
 /// A typed binding identifier distinguished by its address, even among keys of the same type.
 ///
-/// Declare each key as a `static`. A `const` creates a temporary at each use and cannot supply
-/// the stable address required by a binding.
+/// Declare each key as a `static` so every use refers to the same address.
+///
+/// ```
+/// use scopes::Key;
+/// use scopes::Scope;
+///
+/// static USER: Key<&str> = Key::new();
+/// let _guard = Scope::bind(USER.value("alice"));
+/// assert_eq!(USER.get(), Some("alice"));
+/// ```
+///
+/// Binding a `const` key fails to compile because each use creates a temporary.
 ///
 /// ```compile_fail,E0716
 /// use scopes::Key;
+/// use scopes::Scope;
 ///
 /// const USER: Key<&str> = Key::new();
-/// let _g = USER.value("alice").bind();
+/// let _g = Scope::bind(USER.value("alice"));
 /// ```
 pub struct Key<T> {
     // Interior mutability prevents promotion of a const key to a shared static address.
@@ -81,6 +92,14 @@ impl<T> Key<T> {
             marker: PhantomData,
         }
     }
+
+    /// Creates a binding that makes lookups for this key return `None`.
+    pub const fn unset(&'static self) -> Binding {
+        Binding {
+            id: &self.id,
+            value: None,
+        }
+    }
 }
 
 impl<T> fmt::Debug for Key<T> {
@@ -92,11 +111,11 @@ impl<T> fmt::Debug for Key<T> {
 }
 
 impl<T: Send + Sync + 'static> Key<T> {
-    /// Pairs this key with a value without activating it.
+    /// Creates a binding that supplies `value` for this key.
     pub fn value(&'static self, value: T) -> Binding {
         Binding {
             id: &self.id,
-            value: Arc::new(value),
+            value: Some(Arc::new(value)),
         }
     }
 
@@ -114,10 +133,10 @@ impl<T: Send + Sync + 'static> Key<T> {
                 for frame in stack.iter().rev() {
                     match &frame.layer {
                         Layer::Snapshot(scope) => {
-                            return scope.find(&self.id).map(|entry| entry.value.clone());
+                            return scope.find(&self.id)?.value.clone();
                         }
                         Layer::Single(entry) if ptr::eq(entry.id, &self.id) => {
-                            return Some(entry.value.clone());
+                            return entry.value.clone();
                         }
                         Layer::Single(_) => {}
                     }
@@ -129,19 +148,14 @@ impl<T: Send + Sync + 'static> Key<T> {
     }
 }
 
-/// A key and value for a block, [a snapshot](Scope::with) or [a task](ScopedExt::bind).
+/// An override for a single `Key`.
+///
+/// Creating a binding with `Key::value` or `Key::unset` leaves the current scope unchanged.
 #[derive(Clone)]
 #[must_use]
 pub struct Binding {
     id: &'static AtomicU8,
-    value: Arc<dyn Any + Send + Sync>,
-}
-
-impl Binding {
-    /// Shadows this key until the guard drops. Drop the guard before awaiting.
-    pub fn bind(self) -> ScopeGuard {
-        Layer::Single(self).push()
-    }
+    value: Option<Arc<dyn Any + Send + Sync>>,
 }
 
 /// An immutable snapshot of bindings that can be shared across threads.
@@ -195,7 +209,7 @@ thread_local! {
 
 /// A thread-local guard that removes its binding or entered scope when dropped.
 ///
-/// Guards may be dropped out of order. Later [`Binding::bind`] calls remain in effect over the
+/// Guards may be dropped out of order. Later [`Scope::bind`] calls remain in effect over the
 /// surviving scope. A later [`Scope::enter`] keeps its entire snapshot intact.
 ///
 /// Keep the guard on its original thread and drop it before awaiting so unrelated work cannot
@@ -264,6 +278,25 @@ impl Scope {
         Self(None)
     }
 
+    /// Shadows one key on this thread until the guard drops. Other bindings stay active.
+    /// Drop the guard before awaiting. Use [`ScopedExt::bind`] on the future for async work.
+    ///
+    /// ```
+    /// use scopes::Key;
+    /// use scopes::Scope;
+    ///
+    /// static USER: Key<&str> = Key::new();
+    /// let _user = Scope::bind(USER.value("alice"));
+    /// {
+    ///     let _guest = Scope::bind(USER.value("guest"));
+    ///     assert_eq!(USER.get(), Some("guest"));
+    /// }
+    /// assert_eq!(USER.get(), Some("alice"));
+    /// ```
+    pub fn bind(binding: impl Into<Binding>) -> ScopeGuard {
+        Layer::Single(binding.into()).push()
+    }
+
     /// Captures the current thread's scope, or an empty snapshot if none is active.
     /// During thread teardown, returns an empty snapshot if thread-local storage has already been
     /// destroyed.
@@ -272,22 +305,19 @@ impl Scope {
         CURRENT
             .try_with(|slot| {
                 let mut stack = slot.borrow_mut();
-                let (top, parents) = stack.split_last_mut()?;
+                let (top, parents) = stack.split_last()?;
                 if let Some(scope) = top.snapshot() {
                     return Some(scope.clone());
                 }
-                let (start, mut scope) = parents
+                let empty = Self::new();
+                let (start, base) = parents
                     .iter()
                     .enumerate()
                     .rev()
-                    .find_map(|(i, frame)| frame.snapshot().map(|base| (i + 1, base.clone())))
-                    .unwrap_or_default();
-                for frame in parents[start..].iter().chain(iter::once(&*top)) {
-                    if let Layer::Single(binding) = &frame.layer {
-                        scope = scope.with(binding.clone());
-                    }
-                }
-                top.cached = Some(scope.clone());
+                    .find_map(|(i, frame)| frame.snapshot().map(|base| (i + 1, base)))
+                    .unwrap_or((0, &empty));
+                let scope = base.overlay(&stack[start..]);
+                stack.last_mut()?.cached = Some(scope.clone());
                 Some(scope)
             })
             .ok()
@@ -295,17 +325,46 @@ impl Scope {
             .unwrap_or_default()
     }
 
+    fn overlay(&self, frames: &[Frame]) -> Self {
+        if let [frame] = frames
+            && let Layer::Single(binding) = &frame.layer
+        {
+            return self.with(binding.clone());
+        }
+        let base = self.0.as_deref().unwrap_or_default();
+        let mut entries = Vec::with_capacity(base.len() + frames.len());
+        entries.extend(base);
+        for frame in frames {
+            let Layer::Single(binding) = &frame.layer else {
+                continue;
+            };
+            if let Some(index) = entries.iter().position(|e| ptr::eq(e.id, binding.id)) {
+                if binding.value.is_some() {
+                    entries[index] = binding;
+                } else {
+                    entries.swap_remove(index);
+                }
+            } else if binding.value.is_some() {
+                entries.push(binding);
+            }
+        }
+        if entries.is_empty() {
+            return Self::new();
+        }
+        Self(Some(entries.into_iter().cloned().collect()))
+    }
+
     /// Borrows the value bound to `key` in this snapshot, or returns `None` if absent.
     #[inline]
     pub fn get<T: Send + Sync + 'static>(&self, key: &'static Key<T>) -> Option<&T> {
-        self.find(&key.id)?.value.downcast_ref()
+        self.find(&key.id)?.value.as_ref()?.downcast_ref()
     }
 
     fn find(&self, id: &AtomicU8) -> Option<&Binding> {
         self.0.as_ref()?.iter().find(|entry| ptr::eq(entry.id, id))
     }
 
-    /// Returns a snapshot with this binding replacing any previous value for its key.
+    /// Applies a single binding, replacing or removing any previous value for its key.
     pub fn with(&self, binding: impl Into<Binding>) -> Self {
         let entry = binding.into();
         let entries = self.0.as_deref().unwrap_or_default();
@@ -313,30 +372,19 @@ impl Scope {
             .iter()
             .position(|e| ptr::eq(e.id, entry.id))
             .unwrap_or(entries.len());
-        let next = entries[..index]
-            .iter()
-            .cloned()
-            .chain(iter::once(entry))
-            .chain(entries.get(index + 1..).unwrap_or_default().iter().cloned())
-            .collect();
-        Self(Some(next))
-    }
-
-    /// Returns a snapshot omitting `key`, preserving all other bindings.
-    pub fn without<T>(&self, key: &'static Key<T>) -> Self {
-        let Some(entries) = &self.0 else {
-            return self.clone();
-        };
-        let Some(index) = entries.iter().position(|e| ptr::eq(e.id, &key.id)) else {
-            return self.clone();
-        };
-        if entries.len() == 1 {
-            return Self::new();
+        if entry.value.is_none() {
+            if index == entries.len() {
+                return self.clone();
+            }
+            if entries.len() == 1 {
+                return Self::new();
+            }
         }
         let next = entries[..index]
             .iter()
-            .chain(&entries[index + 1..])
             .cloned()
+            .chain(entry.value.is_some().then_some(entry))
+            .chain(entries.get(index + 1..).unwrap_or_default().iter().cloned())
             .collect();
         Self(Some(next))
     }
@@ -452,7 +500,7 @@ where
     fn bind(self, binding: impl Into<Binding>) -> Self::Scoped {
         let binding = binding.into();
         Box::new(move || {
-            let _guard = binding.bind();
+            let _guard = Scope::bind(binding);
             self()
         })
     }

@@ -38,7 +38,7 @@ fn keys_distinguish_same_typed_values_and_updates_are_local() {
     let root = Scope::new()
         .with(USER.value("alice"))
         .with(JOB.value("import"));
-    let child = root.with(USER.value("bob")).without(&JOB);
+    let child = root.with(USER.value("bob")).with(JOB.unset());
     assert_eq!(child.get(&USER), Some(&"bob"));
     assert_eq!(child.get(&JOB), None);
     assert_eq!(root.get(&USER), Some(&"alice"));
@@ -56,14 +56,61 @@ fn keys_distinguish_same_typed_values_and_updates_are_local() {
 }
 
 #[test]
+fn unset_hides_one_key_and_snapshots_keep_the_omission() {
+    let _user = Scope::bind(USER.value("alice"));
+    let hide = Scope::bind(USER.unset());
+    let _job = Scope::bind(JOB.value("import"));
+    let captured = Scope::current();
+    assert_eq!(USER.get(), None);
+    assert_eq!(captured.get(&USER), None);
+    assert_eq!(captured.get(&JOB), Some(&"import"));
+    {
+        let _user = Scope::bind(USER.value("bob"));
+        assert_eq!(Scope::current().get(&USER), Some(&"bob"));
+    }
+    assert_eq!(USER.get(), None);
+    drop(hide);
+    assert_eq!(Scope::current().get(&USER), Some(&"alice"));
+    assert_eq!(JOB.get(), Some("import"));
+    let _snapshot = captured.enter();
+    assert_eq!(USER.get(), None);
+}
+
+#[test]
+fn unset_is_active_on_poll_and_cancellation() {
+    struct CheckDrop;
+    impl Drop for CheckDrop {
+        fn drop(&mut self) {
+            assert_eq!(USER.get(), None);
+            assert_eq!(JOB.get(), Some("cleanup"));
+        }
+    }
+
+    let _user = Scope::bind(USER.value("alice"));
+    let work = async {
+        let _check = CheckDrop;
+        assert_eq!(Scope::current().get(&USER), None);
+        assert_eq!(JOB.get(), Some("poll"));
+        pending::<()>().await;
+    };
+    let mut task = Box::pin(work.bind(USER.unset()));
+    let _poll = Scope::bind(JOB.value("poll"));
+    assert_eq!(poll_once(task.as_mut()), Poll::Pending);
+    assert_eq!(USER.get(), Some("alice"));
+    let _cleanup = Scope::bind(JOB.value("cleanup"));
+    drop(task);
+    assert_eq!(USER.get(), Some("alice"));
+}
+
+#[test]
 fn key_get_clones_the_innermost_visible_binding() {
     static NAME: Key<String> = Key::new();
 
     assert_eq!(NAME.get(), None);
-    let outer = NAME.value("alice".into()).bind();
+    let outer = Scope::bind(NAME.value("alice".into()));
     let bob = NAME.value("bob".into());
     assert_eq!(NAME.get().as_deref(), Some("alice"));
-    let inner = bob.bind();
+    let inner = Scope::bind(bob);
     let captured = NAME.get();
     {
         let _isolated = Scope::new().enter();
@@ -78,15 +125,38 @@ fn key_get_clones_the_innermost_visible_binding() {
 }
 
 #[test]
+fn capturing_multiple_bindings_preserves_the_latest_value_of_each_key() {
+    static REGION: Key<&str> = Key::new();
+    let _region = Scope::bind(REGION.value("west"));
+    let _user = Scope::bind(USER.value("alice"));
+    let base = Scope::current();
+    let _first = Scope::bind(USER.value("bob"));
+    let job = Scope::bind(JOB.value("import"));
+    let latest = Scope::bind(USER.value("carol"));
+    let snapshot = Scope::current();
+    assert_eq!(snapshot.get(&REGION), Some(&"west"));
+    assert_eq!(snapshot.get(&USER), Some(&"carol"));
+    assert_eq!(snapshot.get(&JOB), Some(&"import"));
+
+    drop(job);
+    assert_eq!(Scope::current().get(&JOB), None);
+    assert_eq!(Scope::current().get(&USER), Some(&"carol"));
+    drop(latest);
+    assert_eq!(Scope::current().get(&USER), Some(&"bob"));
+    assert_eq!(base.get(&USER), Some(&"alice"));
+    assert_eq!(snapshot.get(&JOB), Some(&"import"));
+}
+
+#[test]
 fn dropping_an_outer_guard_reveals_only_live_bindings() {
-    let base = USER.value("alice").bind();
+    let base = Scope::bind(USER.value("alice"));
     let middle = Scope::new().with(USER.value("bob")).enter();
-    let inner = JOB.value("import").bind();
+    let inner = Scope::bind(JOB.value("import"));
     let captured = Scope::current();
     drop(middle);
     assert_eq!(Scope::current().get(&USER), Some(&"alice"));
     assert_eq!(Scope::current().get(&JOB), Some(&"import"));
-    let newest = JOB.value("export").bind();
+    let newest = Scope::bind(JOB.value("export"));
     drop(inner);
     drop(base);
     assert_eq!(Scope::current().get(&JOB), Some(&"export"));
@@ -99,7 +169,7 @@ fn dropping_an_outer_guard_reveals_only_live_bindings() {
 
 #[test]
 fn a_snapshot_keeps_captured_values_after_an_outer_binding_expires() {
-    let user = USER.value("alice").bind();
+    let user = Scope::bind(USER.value("alice"));
     let snapshot = Scope::current().with(JOB.value("export"));
     let active = snapshot.enter();
     drop(user);
@@ -115,7 +185,7 @@ fn poll_once<T>(future: Pin<&mut impl Future<Output = T>>) -> Poll<T> {
 }
 
 fn job(id: &'static str) -> impl Future<Output = ()> {
-    let _guard = JOB.value(id).bind();
+    let _guard = Scope::bind(JOB.value(id));
     let mut first = true;
     poll_fn(move |cx| {
         assert_eq!(Scope::current().get(&JOB), Some(&id));
@@ -134,7 +204,7 @@ fn job(id: &'static str) -> impl Future<Output = ()> {
 fn interleaved_tasks_keep_their_snapshot_when_moving_between_threads() {
     let mut a = Box::pin(job("a"));
     let mut b = pin!(job("b"));
-    let _guard = JOB.value("outer").bind();
+    let _guard = Scope::bind(JOB.value("outer"));
     assert!(poll_once(a.as_mut()).is_pending());
     assert!(poll_once(b.as_mut()).is_pending());
     std::thread::spawn(move || {
@@ -158,7 +228,7 @@ fn cancellation_drops_the_future_in_its_snapshot_before_or_after_polling() {
         }
     }
 
-    let _guard = JOB.value("caller").bind();
+    let _guard = Scope::bind(JOB.value("caller"));
     for started in [false, true] {
         let mut seen = None;
         let record = Record(&mut seen);
@@ -221,7 +291,7 @@ fn panicking_poll_restores_both_the_caller_and_the_task() {
         }
     }
 
-    let _guard = JOB.value("caller").bind();
+    let _guard = Scope::bind(JOB.value("caller"));
     let seen = Cell::new(None);
     let mut task = Box::pin(Panics(&seen).in_scope(Scope::new().with(JOB.value("task"))));
     let result = catch_unwind(AssertUnwindSafe(|| poll_once(task.as_mut())));
@@ -275,7 +345,7 @@ fn completing_or_cancelling_drops_the_pinned_future_in_place() {
         }
     }
 
-    let _guard = JOB.value("caller").bind();
+    let _guard = Scope::bind(JOB.value("caller"));
     for complete in [false, true] {
         let seen = Cell::new(None);
         let probe = Probe {
@@ -299,11 +369,11 @@ fn completing_or_cancelling_drops_the_pinned_future_in_place() {
 #[test]
 fn a_closure_captures_at_binding_time_and_restores_the_worker() {
     let callback = {
-        let _guard = JOB.value("submitted").bind();
+        let _guard = Scope::bind(JOB.value("submitted"));
         (|| Scope::current().get(&JOB).copied()).in_current_scope()
     };
     std::thread::spawn(move || {
-        let _guard = JOB.value("worker").bind();
+        let _guard = Scope::bind(JOB.value("worker"));
         assert_eq!(callback(), Some("submitted"));
         assert_eq!(Scope::current().get(&JOB), Some(&"worker"));
     })
@@ -346,7 +416,7 @@ fn streams_use_the_bound_snapshot_for_each_poll_and_drop() {
     }
 
     let seen = Cell::new(None);
-    let _guard = JOB.value("caller").bind();
+    let _guard = Scope::bind(JOB.value("caller"));
     let events = Events {
         seen: &seen,
         address: Cell::new(None),
@@ -381,9 +451,9 @@ fn overlays_read_unrelated_keys_at_each_poll_and_on_cancellation() {
         }
     }
 
-    let _caller = JOB.value("caller").bind();
+    let _caller = Scope::bind(JOB.value("caller"));
     let mut task = {
-        let _user = USER.value("creator").bind();
+        let _user = Scope::bind(USER.value("creator"));
         let cleanup = Cleanup;
         let mut expected = ["alice", "bob"].into_iter();
         Box::pin(
@@ -399,11 +469,11 @@ fn overlays_read_unrelated_keys_at_each_poll_and_on_cancellation() {
         )
     };
     for name in ["alice", "bob"] {
-        let _user = USER.value(name).bind();
+        let _user = Scope::bind(USER.value(name));
         assert!(poll_once(task.as_mut()).is_pending());
         assert_eq!(JOB.get(), Some("caller"));
     }
-    let _user = USER.value("cleanup").bind();
+    let _user = Scope::bind(USER.value("cleanup"));
     drop(task);
     assert_eq!(JOB.get(), Some("caller"));
 }
@@ -436,8 +506,8 @@ fn snapshots_replace_values_and_work_enters_the_innermost_binding_last() {
 fn closures_shadow_only_the_bound_key_on_the_receiving_thread() {
     let read = (|| (USER.get(), JOB.get())).bind(JOB.value("import"));
     std::thread::spawn(move || {
-        let _user = USER.value("worker").bind();
-        let _job = JOB.value("worker").bind();
+        let _user = Scope::bind(USER.value("worker"));
+        let _job = Scope::bind(JOB.value("worker"));
         assert_eq!(read(), (Some("worker"), Some("import")));
         assert_eq!(JOB.get(), Some("worker"));
     })
