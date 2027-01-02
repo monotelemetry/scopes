@@ -23,9 +23,9 @@ static USER: Key<String> = Key::new();
 static ATTEMPT: Key<u32> = Key::new();
 
 fn main() {
-    let _user = USER.value("alice".to_owned()).bind();
+    let _user = Scope::bind(USER.value("alice".to_owned()));
     {
-        let _attempt = ATTEMPT.value(1).bind();
+        let _attempt = Scope::bind(ATTEMPT.value(1));
         assert_eq!(USER.get().as_deref(), Some("alice"));
         assert_eq!(ATTEMPT.get(), Some(1));
     }
@@ -44,12 +44,13 @@ fn main() {
 
 Declare each key as a `static`. Read its active value with `KEY.get()` when the value implements `Clone`, or borrow it from a snapshot with `scope.get(&KEY)`.
 
-| Bindings            | Synchronous block         | Future, stream or closure     |
-| :------------------ | :------------------------ | :---------------------------- |
-| Replace one key     | `KEY.value(value).bind()` | `work.bind(KEY.value(value))` |
-| Activate a snapshot | `scope.enter()`           | `work.in_scope(scope)`        |
+| Bindings            | Synchronous block               | Future, stream or closure     |
+| :------------------ | :------------------------------ | :---------------------------- |
+| Replace one key     | `Scope::bind(KEY.value(value))` | `work.bind(KEY.value(value))` |
+| Hide one key        | `Scope::bind(KEY.unset())`      | `work.bind(KEY.unset())`      |
+| Activate a snapshot | `scope.enter()`                 | `work.in_scope(scope)`        |
 
-Drop synchronous guards before awaiting. Import `ScopedExt` to wrap work. A single binding inherits the caller's other values at each poll, stream size hint, cancellation or closure call. A snapshot hides all keys absent from it. Use `work.in_current_scope()` before spawning to capture the caller's bindings.
+`Scope::bind`, `work.bind` and `scope.with` accept any value that implements `Into<Binding>`. Drop synchronous guards before awaiting. Import `ScopedExt` to wrap work. A single binding inherits the caller's other values at each poll, stream size hint, cancellation or closure call. A snapshot hides all keys absent from it. Use `work.in_current_scope()` before spawning to capture the caller's bindings.
 
 When `a` and `b` bind the same key, `scope.with(a).with(b)` stores `b`. Wrapping work nests the bindings, so `work.bind(a).bind(b)` sees `a`. To replace a value in a snapshot, use `work.in_scope(scope.with(a))`.
 
