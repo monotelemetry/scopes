@@ -78,6 +78,29 @@ fn key_get_clones_the_innermost_visible_binding() {
 }
 
 #[test]
+fn capturing_multiple_bindings_preserves_the_latest_value_of_each_key() {
+    static REGION: Key<&str> = Key::new();
+    let _region = REGION.value("west").bind();
+    let _user = USER.value("alice").bind();
+    let base = Scope::current();
+    let _first = USER.value("bob").bind();
+    let job = JOB.value("import").bind();
+    let latest = USER.value("carol").bind();
+    let snapshot = Scope::current();
+    assert_eq!(snapshot.get(&REGION), Some(&"west"));
+    assert_eq!(snapshot.get(&USER), Some(&"carol"));
+    assert_eq!(snapshot.get(&JOB), Some(&"import"));
+
+    drop(job);
+    assert_eq!(Scope::current().get(&JOB), None);
+    assert_eq!(Scope::current().get(&USER), Some(&"carol"));
+    drop(latest);
+    assert_eq!(Scope::current().get(&USER), Some(&"bob"));
+    assert_eq!(base.get(&USER), Some(&"alice"));
+    assert_eq!(snapshot.get(&JOB), Some(&"import"));
+}
+
+#[test]
 fn dropping_an_outer_guard_reveals_only_live_bindings() {
     let base = USER.value("alice").bind();
     let middle = Scope::new().with(USER.value("bob")).enter();

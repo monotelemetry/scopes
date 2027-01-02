@@ -272,27 +272,45 @@ impl Scope {
         CURRENT
             .try_with(|slot| {
                 let mut stack = slot.borrow_mut();
-                let (top, parents) = stack.split_last_mut()?;
+                let (top, parents) = stack.split_last()?;
                 if let Some(scope) = top.snapshot() {
                     return Some(scope.clone());
                 }
-                let (start, mut scope) = parents
+                let (start, base) = parents
                     .iter()
                     .enumerate()
                     .rev()
                     .find_map(|(i, frame)| frame.snapshot().map(|base| (i + 1, base.clone())))
                     .unwrap_or_default();
-                for frame in parents[start..].iter().chain(iter::once(&*top)) {
-                    if let Layer::Single(binding) = &frame.layer {
-                        scope = scope.with(binding.clone());
-                    }
-                }
-                top.cached = Some(scope.clone());
+                let scope = base.overlay(&stack[start..]);
+                stack.last_mut()?.cached = Some(scope.clone());
                 Some(scope)
             })
             .ok()
             .flatten()
             .unwrap_or_default()
+    }
+
+    fn overlay(&self, frames: &[Frame]) -> Self {
+        if let [frame] = frames
+            && let Layer::Single(binding) = &frame.layer
+        {
+            return self.with(binding.clone());
+        }
+        let base = self.0.as_deref().unwrap_or_default();
+        let mut entries = Vec::with_capacity(base.len() + frames.len());
+        entries.extend(base);
+        for frame in frames {
+            let Layer::Single(binding) = &frame.layer else {
+                continue;
+            };
+            if let Some(slot) = entries.iter_mut().find(|e| ptr::eq(e.id, binding.id)) {
+                *slot = binding;
+            } else {
+                entries.push(binding);
+            }
+        }
+        Self(Some(entries.into_iter().cloned().collect()))
     }
 
     /// Borrows the value bound to `key` in this snapshot, or returns `None` if absent.
